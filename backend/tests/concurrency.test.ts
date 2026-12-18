@@ -95,7 +95,6 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
     const shelterB = initial.shelters[1];
     assert.ok(targetBundle && shelterA && shelterB);
 
-    // 0.001 min = 60ms lease
     const firstClaimRes = await fetch(`${baseUrl}/api/bundles/${targetBundle.id}/claim`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -110,7 +109,6 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
     const firstClaim = (await firstClaimRes.json()) as ClaimApiResponse;
     assert.ok(firstClaim.bundle);
 
-    // Immediate attempt before expiry must fail with 409
     const earlyRes = await fetch(`${baseUrl}/api/bundles/${targetBundle.id}/claim`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -122,7 +120,6 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
     });
     assert.equal(earlyRes.status, 409);
 
-    // Wait past lease expiry
     await new Promise((resolve) => setTimeout(resolve, 110));
 
     const reclaimRes = await fetch(`${baseUrl}/api/bundles/${targetBundle.id}/claim`, {
@@ -148,7 +145,6 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
     const primaryShelter = initial.shelters[0];
     assert.ok(targetBundle && primaryShelter);
 
-    // Claim bundle for primary shelter
     const claimRes = await fetch(`${baseUrl}/api/bundles/${targetBundle.id}/claim`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -160,7 +156,6 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
     });
     assert.equal(claimRes.status, 200);
 
-    // Shelter hits 0 unmet demand mid-route
     const demandRes = await fetch(`${baseUrl}/api/shelters/${primaryShelter.id}/demand`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -168,7 +163,6 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
     });
     assert.equal(demandRes.status, 200);
 
-    // Delivery attempt must abort atomically with 409 and ranked suggestions
     const deliverRes = await fetch(`${baseUrl}/api/bundles/${targetBundle.id}/deliver`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -194,7 +188,6 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
       }
     }
 
-    // One-click reroute delivery to the highest-urgency alternate shelter succeeds
     const bestAlternate = abortBody.rerouteSuggestions[0]!;
     const rerouteDeliverRes = await fetch(
       `${baseUrl}/api/bundles/${targetBundle.id}/deliver`,

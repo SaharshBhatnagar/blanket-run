@@ -3,7 +3,7 @@ import type { Bundle, DispatchEvent, Hub, Shelter } from './types.js';
 export const CITY_TEMP_C = 5;
 export const CITY_LABEL = 'Delhi NCR Cold Wave';
 export const DEFAULT_LEASE_MINUTES = 10;
-export const EVENT_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
+export const EVENT_TTL_SECONDS = 60 * 60 * 24 * 7;
 
 export function createSeedHubs(): Hub[] {
   return [

@@ -113,8 +113,6 @@ export class MemoryStore implements Store {
         ? Math.min(Math.max(input.leaseMinutes, 0.001), 120)
         : DEFAULT_LEASE_MINUTES;
 
-    // Mirror DynamoDB ConditionExpression:
-    // (#status = :open OR (#status = :claimed AND leaseExpiresAt <= :now)) AND #version = :expectedVersion
     const isLeaseExpired =
       bundle.status === 'CLAIMED' &&
       bundle.leaseExpiresAt !== null &&
@@ -259,7 +257,6 @@ export class MemoryStore implements Store {
       };
     }
 
-    // Mirror DynamoDB TransactWriteCommand condition: shelter neededCount >= bundle.quantity
     if (shelter.neededCount < bundle.quantity) {
       const suggestions = rankRerouteSuggestions(
         Array.from(this.shelters.values()),
@@ -308,7 +305,6 @@ export class MemoryStore implements Store {
       neededCount: shelter.neededCount - bundle.quantity,
     };
 
-    // Atomic commit (synchronous in single-threaded JS)
     this.bundles.set(updatedBundle.id, updatedBundle);
     this.shelters.set(updatedShelter.id, updatedShelter);
 
