@@ -43,24 +43,44 @@ interface RerouteState {
   suggestions: RerouteSuggestion[];
 }
 
-function SnowRidgeFooter() {
+function SnowRidgeFooter({
+  hasTelemetry,
+  windMode,
+  lanternActive,
+  onCycleWind,
+  onToggleLantern,
+}: {
+  hasTelemetry: boolean;
+  windMode: WindMode;
+  lanternActive: boolean;
+  onCycleWind: () => void;
+  onToggleLantern: () => void;
+}) {
   return (
-    <footer className="snow-footer">
-      <svg
-        viewBox="0 0 1440 80"
-        preserveAspectRatio="none"
-        className="snow-footer-svg"
-        aria-hidden="true"
-      >
-        <path
-          d="M0 48 C180 18, 360 68, 560 40 C760 12, 960 62, 1180 34 C1300 19, 1380 30, 1440 42 L1440 80 L0 80 Z"
-          fill="var(--snow-fill-back)"
+    <footer className={`snow-footer ${hasTelemetry ? 'has-telemetry' : ''}`}>
+      <div className="snow-ridge-stage">
+        <SnowmenCompanions
+          windMode={windMode}
+          lanternActive={lanternActive}
+          onCycleWind={onCycleWind}
+          onToggleLantern={onToggleLantern}
         />
-        <path
-          d="M0 58 C220 34, 420 74, 660 48 C900 22, 1120 68, 1320 46 C1380 39, 1416 44, 1440 50 L1440 80 L0 80 Z"
-          fill="var(--snow-fill-front)"
-        />
-      </svg>
+        <svg
+          viewBox="0 0 1440 80"
+          preserveAspectRatio="none"
+          className="snow-footer-svg"
+          aria-hidden="true"
+        >
+          <path
+            d="M0 48 C180 18, 360 68, 560 40 C760 12, 960 62, 1180 34 C1300 19, 1380 30, 1440 42 L1440 80 L0 80 Z"
+            fill="var(--snow-fill-back)"
+          />
+          <path
+            d="M0 58 C220 34, 420 74, 660 48 C900 22, 1120 68, 1320 46 C1380 39, 1416 44, 1440 50 L1440 80 L0 80 Z"
+            fill="var(--snow-fill-front)"
+          />
+        </svg>
+      </div>
       <div className="snow-footer-bar">
         <span>BlanketRun · Delhi-NCR Winter Relief Coordination</span>
         <span>|</span>
@@ -638,14 +658,13 @@ export function App() {
         ) : null}
       </main>
 
-      <SnowmenCompanions
+      <SnowRidgeFooter
+        hasTelemetry={midnightMode}
         windMode={windMode}
         lanternActive={lanternActive}
         onCycleWind={handleCycleWind}
         onToggleLantern={handleToggleLantern}
       />
-
-      <SnowRidgeFooter />
 
       {rerouteModal && (
         <RerouteModal
