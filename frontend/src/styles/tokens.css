@@ -62,6 +62,12 @@
   --snow-fill-front: #d4e3ef;
   --crystal-ring: rgba(37, 99, 235, 0.28);
   --crystal-bg: rgba(255, 255, 255, 0.92);
+  --snowman-body: #ffffff;
+  --snowman-shade: #dce8f2;
+  --snowman-stroke: #0f172a;
+  --snowman-twig: #475569;
+  --snowman-mound: rgba(220, 232, 242, 0.85);
+  --lantern-glass-off: #dce8f2;
 }
 
 :root[data-snow-level='1'] {
@@ -147,6 +153,12 @@
   --snow-fill-front: #122038;
   --crystal-ring: rgba(56, 189, 248, 0.46);
   --crystal-bg: rgba(20, 34, 58, 0.95);
+  --snowman-body: #e2edf7;
+  --snowman-shade: #bfd2e6;
+  --snowman-stroke: #0f172a;
+  --snowman-twig: #64748b;
+  --snowman-mound: rgba(148, 163, 184, 0.26);
+  --lantern-glass-off: #1e293b;
 }
 
 [data-theme='midnight'][data-snow-level='1'] {

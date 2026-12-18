@@ -28,7 +28,8 @@ import { ReliefMap } from './components/ReliefMap';
 import { RerouteModal } from './components/RerouteModal';
 import { ShelterPanel } from './components/ShelterPanel';
 import { RaceSimulatorDrawer } from './easterEggs/RaceSimulatorDrawer';
-import { SnowfallCanvas, type SnowLevel } from './easterEggs/SnowfallCanvas';
+import { SnowfallCanvas, type SnowLevel, type WindMode } from './easterEggs/SnowfallCanvas';
+import { SnowmenCompanions } from './easterEggs/SnowmenCompanions';
 import { TelemetryBar } from './easterEggs/TelemetryBar';
 
 interface BannerNotice {
@@ -91,6 +92,8 @@ export function App() {
 
   const [midnightMode, setMidnightMode] = useState(false);
   const [snowLevel, setSnowLevel] = useState<SnowLevel>(0);
+  const [windMode, setWindMode] = useState<WindMode>('normal');
+  const [lanternActive, setLanternActive] = useState(false);
   const [raceDrawerOpen, setRaceDrawerOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
@@ -184,6 +187,16 @@ export function App() {
 
   const handleSnowBoost = () => {
     setSnowLevel((prev) => ((prev + 1) % 4) as SnowLevel);
+  };
+
+  const handleCycleWind = () => {
+    setWindMode((prev) =>
+      prev === 'normal' ? 'reverse' : prev === 'reverse' ? 'swirl' : 'normal',
+    );
+  };
+
+  const handleToggleLantern = () => {
+    setLanternActive((prev) => !prev);
   };
 
   const handleLockTap = () => {
@@ -417,7 +430,11 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <SnowfallCanvas snowLevel={snowLevel} midnightMode={midnightMode} />
+      <SnowfallCanvas
+        snowLevel={snowLevel}
+        midnightMode={midnightMode}
+        windMode={windMode}
+      />
 
       <main className={`page-container ${midnightMode ? 'has-telemetry' : ''}`}>
         <Header
@@ -545,6 +562,7 @@ export function App() {
                   bundles={state.bundles}
                   now={now}
                   snowLevel={snowLevel}
+                  lanternSpotlightActive={lanternActive}
                   selectedHubId={selectedHubId}
                   selectedShelterId={selectedShelterId}
                   onSnowBoost={handleSnowBoost}
@@ -619,6 +637,13 @@ export function App() {
           </>
         ) : null}
       </main>
+
+      <SnowmenCompanions
+        windMode={windMode}
+        lanternActive={lanternActive}
+        onCycleWind={handleCycleWind}
+        onToggleLantern={handleToggleLantern}
+      />
 
       <SnowRidgeFooter />
 

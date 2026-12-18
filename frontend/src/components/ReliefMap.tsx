@@ -9,6 +9,7 @@ interface ReliefMapProps {
   bundles: Bundle[];
   now: number;
   snowLevel: SnowLevel;
+  lanternSpotlightActive: boolean;
   selectedHubId: string | null;
   selectedShelterId: string | null;
   onSnowBoost: () => void;
@@ -217,6 +218,7 @@ export function ReliefMap({
   bundles,
   now,
   snowLevel,
+  lanternSpotlightActive,
   selectedHubId,
   selectedShelterId,
   onSnowBoost,
@@ -230,6 +232,17 @@ export function ReliefMap({
     setSpinSteps((prev) => prev + 1);
     onSnowBoost();
   };
+
+  const spotlightShelterId = lanternSpotlightActive
+    ? [...shelters]
+        .filter((s) => s.neededCount > 0)
+        .sort((a, b) => {
+          if (a.nightTempC !== b.nightTempC) {
+            return a.nightTempC - b.nightTempC;
+          }
+          return b.neededCount - a.neededCount;
+        })[0]?.id ?? null
+    : null;
 
   const activeBundles = bundles.filter(
     (bundle) => bundle.status === 'CLAIMED' && bundle.targetShelterId,
@@ -566,6 +579,7 @@ export function ReliefMap({
               const incomingZero =
                 shelter.neededCount === 0 &&
                 activeBundles.some((b) => b.targetShelterId === shelter.id);
+              const isSpotlight = spotlightShelterId === shelter.id;
               const ringColor = incomingZero ? '#F43F5E' : color;
               const labelY = coord.labelSide === 'above' ? coord.y - 52 : coord.y + 21;
 
@@ -575,6 +589,34 @@ export function ReliefMap({
                   className="map-node-hit"
                   onClick={() => onSelectShelter(shelter.id)}
                 >
+                  {isSpotlight && (
+                    <>
+                      <circle
+                        cx={coord.x}
+                        cy={coord.y}
+                        r="28"
+                        fill="rgba(245, 158, 11, 0.16)"
+                      />
+                      <circle
+                        cx={coord.x}
+                        cy={coord.y}
+                        r="18"
+                        fill="none"
+                        stroke="#F59E0B"
+                        strokeWidth="2.4"
+                        className="map-beacon-ring"
+                      />
+                      <circle
+                        cx={coord.x}
+                        cy={coord.y}
+                        r="18"
+                        fill="none"
+                        stroke="#FBBF24"
+                        strokeWidth="2"
+                        className="map-beacon-ring map-beacon-ring-delay"
+                      />
+                    </>
+                  )}
                   {(tone === 'critical' || tone === 'urgent' || incomingZero) && (
                     <circle
                       cx={coord.x}

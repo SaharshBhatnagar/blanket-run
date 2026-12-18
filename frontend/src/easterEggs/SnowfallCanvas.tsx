@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 
 export type SnowLevel = 0 | 1 | 2 | 3;
 
+export type WindMode = 'normal' | 'reverse' | 'swirl';
+
 interface Flake {
   x: number;
   y: number;
@@ -16,22 +18,25 @@ interface Flake {
 interface SnowProfile {
   count: number;
   speedMultiplier: number;
-  windBias: number;
   windSpread: number;
-  swayAmp: number;
   minRadius: number;
   maxRadius: number;
   minAlpha: number;
   maxAlpha: number;
 }
 
+interface WindTarget {
+  bias: number;
+  swayAmp: number;
+  swayFreqMult: number;
+  gustAmp: number;
+}
+
 const SNOW_PROFILES: Record<SnowLevel, SnowProfile> = {
   0: {
     count: 32,
     speedMultiplier: 1.0,
-    windBias: -0.06,
-    windSpread: 0.34,
-    swayAmp: 0.24,
+    windSpread: 0.32,
     minRadius: 1.3,
     maxRadius: 2.9,
     minAlpha: 0.72,
@@ -40,9 +45,7 @@ const SNOW_PROFILES: Record<SnowLevel, SnowProfile> = {
   1: {
     count: 75,
     speedMultiplier: 1.55,
-    windBias: -0.26,
-    windSpread: 0.5,
-    swayAmp: 0.36,
+    windSpread: 0.48,
     minRadius: 1.2,
     maxRadius: 3.3,
     minAlpha: 0.74,
@@ -51,9 +54,7 @@ const SNOW_PROFILES: Record<SnowLevel, SnowProfile> = {
   2: {
     count: 135,
     speedMultiplier: 2.25,
-    windBias: -0.78,
-    windSpread: 0.72,
-    swayAmp: 0.5,
+    windSpread: 0.7,
     minRadius: 1.2,
     maxRadius: 3.7,
     minAlpha: 0.75,
@@ -62,9 +63,7 @@ const SNOW_PROFILES: Record<SnowLevel, SnowProfile> = {
   3: {
     count: 220,
     speedMultiplier: 3.3,
-    windBias: -1.65,
-    windSpread: 1.05,
-    swayAmp: 0.72,
+    windSpread: 1.02,
     minRadius: 1.1,
     maxRadius: 4.2,
     minAlpha: 0.76,
@@ -72,9 +71,35 @@ const SNOW_PROFILES: Record<SnowLevel, SnowProfile> = {
   },
 };
 
+function getWindTarget(windMode: WindMode, snowLevel: SnowLevel): WindTarget {
+  if (windMode === 'reverse') {
+    return {
+      bias: -(0.78 + snowLevel * 0.44),
+      swayAmp: 0.28 + snowLevel * 0.1,
+      swayFreqMult: 1.15,
+      gustAmp: 0,
+    };
+  }
+  if (windMode === 'swirl') {
+    return {
+      bias: 0.04,
+      swayAmp: 1.12 + snowLevel * 0.28,
+      swayFreqMult: 2.3,
+      gustAmp: 0.95 + snowLevel * 0.36,
+    };
+  }
+  return {
+    bias: 0.42 + snowLevel * 0.24,
+    swayAmp: 0.24 + snowLevel * 0.09,
+    swayFreqMult: 1.0,
+    gustAmp: 0,
+  };
+}
+
 interface SnowfallCanvasProps {
   snowLevel: SnowLevel;
   midnightMode: boolean;
+  windMode: WindMode;
 }
 
 function createFlake(width: number, height: number): Flake {
@@ -90,16 +115,25 @@ function createFlake(width: number, height: number): Flake {
   };
 }
 
-export function SnowfallCanvas({ snowLevel, midnightMode }: SnowfallCanvasProps) {
+export function SnowfallCanvas({
+  snowLevel,
+  midnightMode,
+  windMode,
+}: SnowfallCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const flakesRef = useRef<Flake[]>([]);
-  const configRef = useRef<{ snowLevel: SnowLevel; midnightMode: boolean }>({
+  const configRef = useRef<{
+    snowLevel: SnowLevel;
+    midnightMode: boolean;
+    windMode: WindMode;
+  }>({
     snowLevel,
     midnightMode,
+    windMode,
   });
 
   useEffect(() => {
-    configRef.current = { snowLevel, midnightMode };
+    configRef.current = { snowLevel, midnightMode, windMode };
     const targetCount = SNOW_PROFILES[snowLevel].count;
     const flakes = flakesRef.current;
     const width = window.innerWidth;
@@ -110,7 +144,7 @@ export function SnowfallCanvas({ snowLevel, midnightMode }: SnowfallCanvasProps)
     if (flakes.length > targetCount) {
       flakes.length = targetCount;
     }
-  }, [snowLevel, midnightMode]);
+  }, [snowLevel, midnightMode, windMode]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -126,6 +160,13 @@ export function SnowfallCanvas({ snowLevel, midnightMode }: SnowfallCanvasProps)
     let width = window.innerWidth;
     let height = window.innerHeight;
     let lastTs = performance.now();
+    let globalPhase = 0;
+
+    const initialWind = getWindTarget(
+      configRef.current.windMode,
+      configRef.current.snowLevel,
+    );
+    const currentWind: WindTarget = { ...initialWind };
 
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -148,8 +189,22 @@ export function SnowfallCanvas({ snowLevel, midnightMode }: SnowfallCanvasProps)
       const frameScale = Math.min(2.0, Math.max(0.4, (ts - lastTs) / 16.667));
       lastTs = ts;
 
-      const { snowLevel: level, midnightMode: isNight } = configRef.current;
+      const {
+        snowLevel: level,
+        midnightMode: isNight,
+        windMode: activeWind,
+      } = configRef.current;
       const profile = SNOW_PROFILES[level];
+      const targetWind = getWindTarget(activeWind, level);
+      const ease = 1 - Math.exp(-0.055 * frameScale);
+
+      currentWind.bias += (targetWind.bias - currentWind.bias) * ease;
+      currentWind.swayAmp += (targetWind.swayAmp - currentWind.swayAmp) * ease;
+      currentWind.swayFreqMult += (targetWind.swayFreqMult - currentWind.swayFreqMult) * ease;
+      currentWind.gustAmp += (targetWind.gustAmp - currentWind.gustAmp) * ease;
+
+      globalPhase += 0.022 * frameScale;
+      const gust = Math.sin(globalPhase) * currentWind.gustAmp;
       const alphaScale = isNight ? 0.72 : 1.0;
 
       ctx.clearRect(0, 0, width, height);
@@ -158,14 +213,14 @@ export function SnowfallCanvas({ snowLevel, midnightMode }: SnowfallCanvasProps)
       ctx.shadowBlur = isNight ? 0 : 2.5;
 
       for (const flake of flakesRef.current) {
-        flake.phase += flake.swayFreq * frameScale;
+        flake.phase += flake.swayFreq * currentWind.swayFreqMult * frameScale;
         const radius =
           profile.minRadius + flake.rSeed * (profile.maxRadius - profile.minRadius);
         const depthFactor = 0.72 + flake.rSeed * 0.56;
         const vy = flake.speedSeed * profile.speedMultiplier * depthFactor;
         const vx =
-          (profile.windBias + flake.driftSeed * profile.windSpread) * depthFactor +
-          Math.sin(flake.phase) * profile.swayAmp;
+          (currentWind.bias + gust + flake.driftSeed * profile.windSpread) * depthFactor +
+          Math.sin(flake.phase) * currentWind.swayAmp;
 
         flake.y += vy * frameScale;
         flake.x += vx * frameScale;
@@ -187,7 +242,8 @@ export function SnowfallCanvas({ snowLevel, midnightMode }: SnowfallCanvasProps)
         ctx.globalAlpha = Math.min(0.98, Math.max(0.25, alpha));
         ctx.beginPath();
         if (level === 3 && radius > 2.2) {
-          ctx.ellipse(flake.x, flake.y, radius * 1.5, radius * 0.85, -0.34, 0, Math.PI * 2);
+          const tilt = Math.max(-0.55, Math.min(0.55, vx * 0.16));
+          ctx.ellipse(flake.x, flake.y, radius * 1.5, radius * 0.85, tilt, 0, Math.PI * 2);
         } else {
           ctx.arc(flake.x, flake.y, radius, 0, Math.PI * 2);
         }
