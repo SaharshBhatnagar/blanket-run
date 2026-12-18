@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Build outputs
+dist/
+backend/dist/
+frontend/dist/
+*.tsbuildinfo
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# AWS SAM local artifacts
+.aws-sam/
+samconfig.toml
+
+# Logs and caches
+*.log
+npm-debug.log*
+.vite/
+.DS_Store
+Thumbs.db
+coverage/
