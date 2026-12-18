@@ -22,13 +22,13 @@ import {
 } from './api/client';
 import { ActiveRunsPanel } from './components/ActiveRunsPanel';
 import { ActivityFeed } from './components/ActivityFeed';
-import { Header, type SnowLevel } from './components/Header';
+import { Header } from './components/Header';
 import { HubPanel } from './components/HubPanel';
 import { ReliefMap } from './components/ReliefMap';
 import { RerouteModal } from './components/RerouteModal';
 import { ShelterPanel } from './components/ShelterPanel';
 import { RaceSimulatorDrawer } from './easterEggs/RaceSimulatorDrawer';
-import { SnowfallCanvas } from './easterEggs/SnowfallCanvas';
+import { SnowfallCanvas, type SnowLevel } from './easterEggs/SnowfallCanvas';
 import { TelemetryBar } from './easterEggs/TelemetryBar';
 
 interface BannerNotice {
@@ -41,13 +41,6 @@ interface RerouteState {
   errorMessage: string;
   suggestions: RerouteSuggestion[];
 }
-
-const SNOW_BANNER_MESSAGES: Record<SnowLevel, string> = {
-  0: 'Snowfall settled: Calm (Level 0/3).',
-  1: 'Snowfall boosted: Flurry (Level 1/3).',
-  2: 'Snowfall boosted: Cold Front (Level 2/3).',
-  3: 'Blizzard Mode active (Level 3/3).',
-};
 
 function SnowRidgeFooter() {
   return (
@@ -190,12 +183,7 @@ export function App() {
   };
 
   const handleSnowBoost = () => {
-    const nextLevel = ((snowLevel + 1) % 4) as SnowLevel;
-    setSnowLevel(nextLevel);
-    setBanner({
-      tone: 'info',
-      message: SNOW_BANNER_MESSAGES[nextLevel],
-    });
+    setSnowLevel((prev) => ((prev + 1) % 4) as SnowLevel);
   };
 
   const handleLockTap = () => {
@@ -436,13 +424,11 @@ export function App() {
           cityTempC={state?.cityTempC ?? 5}
           storeMode={telemetry?.storeMode ?? 'memory'}
           midnightMode={midnightMode}
-          snowLevel={snowLevel}
           syncing={syncing}
           resetting={resetting}
           onSync={() => void loadState(false)}
           onReset={() => void handleReset()}
           onWeatherTap={handleWeatherTap}
-          onSnowBoost={handleSnowBoost}
           onLockTap={handleLockTap}
         />
 
@@ -558,8 +544,10 @@ export function App() {
                   shelters={state.shelters}
                   bundles={state.bundles}
                   now={now}
+                  snowLevel={snowLevel}
                   selectedHubId={selectedHubId}
                   selectedShelterId={selectedShelterId}
+                  onSnowBoost={handleSnowBoost}
                   onSelectHub={handleSelectHubFromMap}
                   onSelectShelter={handleSelectShelterFromMap}
                 />
@@ -573,7 +561,7 @@ export function App() {
                 />
               </div>
 
-              <section className="card">
+              <section className="card dispatch-console-card">
                 <div className="tab-bar" role="tablist" aria-label="Dispatch console tabs">
                   <button
                     type="button"

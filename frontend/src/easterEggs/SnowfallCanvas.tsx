@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
-import type { SnowLevel } from '../components/Header';
+
+export type SnowLevel = 0 | 1 | 2 | 3;
 
 interface Flake {
   x: number;
@@ -26,48 +27,48 @@ interface SnowProfile {
 
 const SNOW_PROFILES: Record<SnowLevel, SnowProfile> = {
   0: {
-    count: 24,
+    count: 32,
     speedMultiplier: 1.0,
-    windBias: 0,
+    windBias: -0.06,
     windSpread: 0.34,
-    swayAmp: 0.22,
-    minRadius: 1.2,
-    maxRadius: 2.4,
-    minAlpha: 0.45,
-    maxAlpha: 0.82,
+    swayAmp: 0.24,
+    minRadius: 1.3,
+    maxRadius: 2.9,
+    minAlpha: 0.72,
+    maxAlpha: 0.96,
   },
   1: {
-    count: 60,
-    speedMultiplier: 1.5,
-    windBias: -0.18,
-    windSpread: 0.48,
-    swayAmp: 0.34,
-    minRadius: 1.1,
-    maxRadius: 2.8,
-    minAlpha: 0.5,
-    maxAlpha: 0.88,
+    count: 75,
+    speedMultiplier: 1.55,
+    windBias: -0.26,
+    windSpread: 0.5,
+    swayAmp: 0.36,
+    minRadius: 1.2,
+    maxRadius: 3.3,
+    minAlpha: 0.74,
+    maxAlpha: 0.97,
   },
   2: {
-    count: 115,
-    speedMultiplier: 2.2,
-    windBias: -0.62,
-    windSpread: 0.66,
-    swayAmp: 0.48,
-    minRadius: 1.0,
-    maxRadius: 3.3,
-    minAlpha: 0.52,
-    maxAlpha: 0.92,
+    count: 135,
+    speedMultiplier: 2.25,
+    windBias: -0.78,
+    windSpread: 0.72,
+    swayAmp: 0.5,
+    minRadius: 1.2,
+    maxRadius: 3.7,
+    minAlpha: 0.75,
+    maxAlpha: 0.98,
   },
   3: {
-    count: 195,
-    speedMultiplier: 3.2,
-    windBias: -1.35,
-    windSpread: 0.95,
-    swayAmp: 0.68,
-    minRadius: 1.0,
-    maxRadius: 3.9,
-    minAlpha: 0.56,
-    maxAlpha: 0.96,
+    count: 220,
+    speedMultiplier: 3.3,
+    windBias: -1.65,
+    windSpread: 1.05,
+    swayAmp: 0.72,
+    minRadius: 1.1,
+    maxRadius: 4.2,
+    minAlpha: 0.76,
+    maxAlpha: 0.98,
   },
 };
 
@@ -81,7 +82,7 @@ function createFlake(width: number, height: number): Flake {
     x: Math.random() * width,
     y: Math.random() * height,
     rSeed: Math.random(),
-    speedSeed: 0.34 + Math.random() * 0.48,
+    speedSeed: 0.36 + Math.random() * 0.52,
     driftSeed: -0.5 + Math.random(),
     phase: Math.random() * Math.PI * 2,
     swayFreq: 0.008 + Math.random() * 0.014,
@@ -149,9 +150,12 @@ export function SnowfallCanvas({ snowLevel, midnightMode }: SnowfallCanvasProps)
 
       const { snowLevel: level, midnightMode: isNight } = configRef.current;
       const profile = SNOW_PROFILES[level];
-      const alphaScale = isNight ? 0.78 : 1.0;
+      const alphaScale = isNight ? 0.72 : 1.0;
 
       ctx.clearRect(0, 0, width, height);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.shadowColor = isNight ? 'transparent' : 'rgba(15, 23, 42, 0.14)';
+      ctx.shadowBlur = isNight ? 0 : 2.5;
 
       for (const flake of flakesRef.current) {
         flake.phase += flake.swayFreq * frameScale;
@@ -180,15 +184,18 @@ export function SnowfallCanvas({ snowLevel, midnightMode }: SnowfallCanvasProps)
           (profile.minAlpha + flake.alphaSeed * (profile.maxAlpha - profile.minAlpha)) *
           alphaScale;
 
+        ctx.globalAlpha = Math.min(0.98, Math.max(0.25, alpha));
         ctx.beginPath();
         if (level === 3 && radius > 2.2) {
-          ctx.ellipse(flake.x, flake.y, radius * 1.45, radius * 0.85, -0.32, 0, Math.PI * 2);
+          ctx.ellipse(flake.x, flake.y, radius * 1.5, radius * 0.85, -0.34, 0, Math.PI * 2);
         } else {
           ctx.arc(flake.x, flake.y, radius, 0, Math.PI * 2);
         }
-        ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`;
         ctx.fill();
       }
+
+      ctx.globalAlpha = 1;
+      ctx.shadowBlur = 0;
 
       rafId = window.requestAnimationFrame(draw);
     };

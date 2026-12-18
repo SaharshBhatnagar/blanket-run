@@ -1,15 +1,86 @@
+import { useState } from 'react';
 import { Navigation } from 'lucide-react';
 import type { Bundle, Hub, Shelter } from '../api/client';
+import type { SnowLevel } from '../easterEggs/SnowfallCanvas';
 
 interface ReliefMapProps {
   hubs: Hub[];
   shelters: Shelter[];
   bundles: Bundle[];
   now: number;
+  snowLevel: SnowLevel;
   selectedHubId: string | null;
   selectedShelterId: string | null;
+  onSnowBoost: () => void;
   onSelectHub: (hubId: string) => void;
   onSelectShelter: (shelterId: string) => void;
+}
+
+const CRYSTAL_ANGLES = [0, 60, 120, 180, 240, 300];
+
+function FrostCrystalIcon() {
+  return (
+    <svg
+      width="20"
+      height="20"
+      viewBox="0 0 28 28"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="fc-arm-cobalt" x1="14" y1="2" x2="14" y2="26" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#38BDF8" />
+          <stop offset="52%" stopColor="#2563EB" />
+          <stop offset="100%" stopColor="#1D4ED8" />
+        </linearGradient>
+      </defs>
+      {CRYSTAL_ANGLES.map((angle) => (
+        <g key={angle} transform={`rotate(${angle} 14 14)`}>
+          <polygon
+            points="14,2.2 16.4,6.4 15.2,11.6 14,13.6 12.8,11.6 11.6,6.4"
+            fill="url(#fc-arm-cobalt)"
+            stroke="#0F172A"
+            strokeWidth="0.65"
+            strokeLinejoin="round"
+          />
+          <polygon
+            points="14,2.2 15.5,5.2 14,7.6 12.5,5.2"
+            fill="#FFFFFF"
+            stroke="#0F172A"
+            strokeWidth="0.5"
+            strokeLinejoin="round"
+          />
+          <line
+            x1="14"
+            y1="7.6"
+            x2="11.2"
+            y2="9.4"
+            stroke="#38BDF8"
+            strokeWidth="1.05"
+            strokeLinecap="round"
+          />
+          <line
+            x1="14"
+            y1="7.6"
+            x2="16.8"
+            y2="9.4"
+            stroke="#2563EB"
+            strokeWidth="1.05"
+            strokeLinecap="round"
+          />
+        </g>
+      ))}
+      <polygon
+        points="14,10.2 17.3,12.1 17.3,15.9 14,17.8 10.7,15.9 10.7,12.1"
+        fill="#38BDF8"
+        stroke="#0F172A"
+        strokeWidth="0.65"
+        strokeLinejoin="round"
+      />
+      <polygon points="14,11.8 15.9,14 14,16.2 12.1,14" fill="#FFFFFF" />
+    </svg>
+  );
 }
 
 interface NodeCoord {
@@ -145,11 +216,21 @@ export function ReliefMap({
   shelters,
   bundles,
   now,
+  snowLevel,
   selectedHubId,
   selectedShelterId,
+  onSnowBoost,
   onSelectHub,
   onSelectShelter,
 }: ReliefMapProps) {
+  const [spinSteps, setSpinSteps] = useState(0);
+  const [hoveredCrystal, setHoveredCrystal] = useState(false);
+
+  const handleCrystalClick = () => {
+    setSpinSteps((prev) => prev + 1);
+    onSnowBoost();
+  };
+
   const activeBundles = bundles.filter(
     (bundle) => bundle.status === 'CLAIMED' && bundle.targetShelterId,
   );
@@ -243,6 +324,23 @@ export function ReliefMap({
 
       <div className="card-body">
         <div className="map-frame">
+          <button
+            type="button"
+            className={`map-crystal-trigger level-${snowLevel}`}
+            onClick={handleCrystalClick}
+            onMouseEnter={() => setHoveredCrystal(true)}
+            onMouseLeave={() => setHoveredCrystal(false)}
+            aria-label="Cycle snowfall intensity"
+          >
+            <span
+              className="map-crystal-rotor"
+              style={{
+                transform: `rotate(${spinSteps * 60 + (hoveredCrystal ? 30 : 0)}deg)`,
+              }}
+            >
+              <FrostCrystalIcon />
+            </span>
+          </button>
           <svg
             viewBox="0 0 680 420"
             className="relief-map-svg"

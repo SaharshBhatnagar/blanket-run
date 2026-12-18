@@ -65,29 +65,29 @@
 }
 
 :root[data-snow-level='1'] {
-  --bg-top: #b0c9df;
-  --bg-mid: #c5d8e8;
-  --bg-bottom: #d4e1ee;
-  --snow-fill-back: #a1bdd6;
-  --snow-fill-front: #c9d9e7;
+  --bg-top: #acc6dd;
+  --bg-mid: #c2d6e7;
+  --bg-bottom: #d1e0ed;
+  --snow-fill-back: #9ebbd5;
+  --snow-fill-front: #c6d7e6;
   --crystal-ring: rgba(37, 99, 235, 0.45);
 }
 
 :root[data-snow-level='2'] {
-  --bg-top: #a7c2db;
-  --bg-mid: #bbd1e3;
-  --bg-bottom: #cbd9e7;
-  --snow-fill-back: #96b4cf;
-  --snow-fill-front: #bfd1e1;
+  --bg-top: #a2bfd8;
+  --bg-mid: #b7cee2;
+  --bg-bottom: #c7d6e5;
+  --snow-fill-back: #91b0cc;
+  --snow-fill-front: #bacee0;
   --crystal-ring: rgba(37, 99, 235, 0.62);
 }
 
 :root[data-snow-level='3'] {
-  --bg-top: #9ebbd5;
-  --bg-mid: #b2c9de;
-  --bg-bottom: #c2d3e2;
-  --snow-fill-back: #8caac6;
-  --snow-fill-front: #b6c9da;
+  --bg-top: #96b5d1;
+  --bg-mid: #abc5dc;
+  --bg-bottom: #bccfe0;
+  --snow-fill-back: #86a6c3;
+  --snow-fill-front: #b1c6d9;
   --crystal-ring: rgba(37, 99, 235, 0.85);
 }
 

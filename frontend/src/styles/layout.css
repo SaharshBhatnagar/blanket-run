@@ -58,10 +58,10 @@ select {
 .page-container {
   position: relative;
   z-index: 2;
-  width: 100%;
-  max-width: 1360px;
+  width: min(95vw, 1520px);
+  max-width: 1520px;
   margin: 0 auto;
-  padding: 20px 24px 32px;
+  padding: 16px 24px 24px;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -114,72 +114,6 @@ select {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-}
-
-.frost-crystal-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 999px;
-  border: 1.5px solid var(--crystal-ring);
-  background: var(--crystal-bg);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  cursor: pointer;
-  position: relative;
-  transition:
-    transform 160ms ease,
-    border-color 200ms ease,
-    box-shadow 200ms ease,
-    background-color 200ms ease;
-}
-
-.frost-crystal-btn svg {
-  transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.frost-crystal-btn:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px -4px var(--crystal-ring);
-}
-
-.frost-crystal-btn:hover svg {
-  transform: rotate(60deg);
-}
-
-.frost-crystal-btn:active {
-  transform: scale(0.94);
-}
-
-.frost-crystal-btn.level-1 {
-  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
-}
-
-.frost-crystal-btn.level-2 {
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.24);
-}
-
-.frost-crystal-btn.level-3 {
-  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.42), 0 0 12px rgba(37, 99, 235, 0.35);
-}
-
-.frost-level-pip {
-  position: absolute;
-  right: -3px;
-  bottom: -3px;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 3px;
-  border-radius: 999px;
-  background: #2563eb;
-  color: #ffffff;
-  font-family: var(--font-mono);
-  font-size: 0.6rem;
-  font-weight: 700;
-  line-height: 14px;
-  text-align: center;
-  border: 1.5px solid var(--surface);
 }
 
 .status-pill {
@@ -497,9 +431,22 @@ select {
 
 .workspace-grid {
   display: grid;
-  grid-template-columns: 1.15fr 1fr;
+  grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr);
   gap: 18px;
-  align-items: start;
+  align-items: stretch;
+}
+
+.dispatch-console-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.dispatch-console-card > .card-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 
 .col-stack {
@@ -576,11 +523,73 @@ select {
 }
 
 .map-frame {
+  position: relative;
   background: var(--map-bg);
   border-radius: 10px;
   border: 1px solid var(--border-subtle);
   overflow: hidden;
   padding: 6px;
+}
+
+.map-crystal-trigger {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 3;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1.5px solid var(--crystal-ring);
+  background: var(--crystal-bg);
+  box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.24);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  animation: crystalFloat 4.8s ease-in-out infinite;
+  transition:
+    border-color 200ms ease,
+    box-shadow 220ms ease,
+    background-color 200ms ease;
+}
+
+.map-crystal-trigger:hover {
+  animation-play-state: paused;
+  box-shadow: 0 6px 16px -4px var(--crystal-ring);
+}
+
+.map-crystal-trigger:active {
+  transform: scale(0.92);
+}
+
+.map-crystal-trigger.level-1 {
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.24), 0 4px 12px -4px rgba(15, 23, 42, 0.24);
+}
+
+.map-crystal-trigger.level-2 {
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.28), 0 6px 16px -4px rgba(37, 99, 235, 0.28);
+}
+
+.map-crystal-trigger.level-3 {
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.45), 0 0 14px rgba(37, 99, 235, 0.4);
+}
+
+.map-crystal-rotor {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 640ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes crystalFloat {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
 }
 
 .relief-map-svg {
@@ -837,7 +846,9 @@ select {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: 560px;
+  flex: 1;
+  min-height: 0;
+  max-height: 680px;
   overflow-y: auto;
   padding-right: 2px;
 }
