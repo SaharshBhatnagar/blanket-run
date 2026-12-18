@@ -22,7 +22,7 @@ import {
 } from './api/client';
 import { ActiveRunsPanel } from './components/ActiveRunsPanel';
 import { ActivityFeed } from './components/ActivityFeed';
-import { Header } from './components/Header';
+import { Header, type SnowLevel } from './components/Header';
 import { HubPanel } from './components/HubPanel';
 import { ReliefMap } from './components/ReliefMap';
 import { RerouteModal } from './components/RerouteModal';
@@ -42,35 +42,12 @@ interface RerouteState {
   suggestions: RerouteSuggestion[];
 }
 
-const DECORATIVE_FLAKES = [
-  { left: '6%', size: 16, duration: '24s', delay: '-4s' },
-  { left: '19%', size: 12, duration: '29s', delay: '-12s' },
-  { left: '34%', size: 18, duration: '32s', delay: '-8s' },
-  { left: '52%', size: 13, duration: '26s', delay: '-18s' },
-  { left: '68%', size: 15, duration: '30s', delay: '-2s' },
-  { left: '81%', size: 12, duration: '25s', delay: '-14s' },
-  { left: '93%', size: 17, duration: '28s', delay: '-7s' },
-];
-
-function DecorativeFlake({ size }: { size: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      strokeLinecap="round"
-      aria-hidden="true"
-    >
-      <line x1="12" y1="2" x2="12" y2="22" />
-      <line x1="2" y1="12" x2="22" y2="12" />
-      <line x1="4.9" y1="4.9" x2="19.1" y2="19.1" />
-      <line x1="19.1" y1="4.9" x2="4.9" y2="19.1" />
-    </svg>
-  );
-}
+const SNOW_BANNER_MESSAGES: Record<SnowLevel, string> = {
+  0: 'Snowfall settled: Calm (Level 0/3).',
+  1: 'Snowfall boosted: Flurry (Level 1/3).',
+  2: 'Snowfall boosted: Cold Front (Level 2/3).',
+  3: 'Blizzard Mode active (Level 3/3).',
+};
 
 function SnowRidgeFooter() {
   return (
@@ -120,6 +97,7 @@ export function App() {
   const [rerouting, setRerouting] = useState(false);
 
   const [midnightMode, setMidnightMode] = useState(false);
+  const [snowLevel, setSnowLevel] = useState<SnowLevel>(0);
   const [raceDrawerOpen, setRaceDrawerOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
@@ -141,6 +119,13 @@ export function App() {
       document.documentElement.removeAttribute('data-theme');
     };
   }, [midnightMode]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-snow-level', String(snowLevel));
+    return () => {
+      document.documentElement.removeAttribute('data-snow-level');
+    };
+  }, [snowLevel]);
 
   const applyState = useCallback((next: SystemState, nextTelemetry: ResponseTelemetry) => {
     setState(next);
@@ -202,6 +187,15 @@ export function App() {
     } else {
       weatherTapRef.current = { count, lastTs: ts };
     }
+  };
+
+  const handleSnowBoost = () => {
+    const nextLevel = ((snowLevel + 1) % 4) as SnowLevel;
+    setSnowLevel(nextLevel);
+    setBanner({
+      tone: 'info',
+      message: SNOW_BANNER_MESSAGES[nextLevel],
+    });
   };
 
   const handleLockTap = () => {
@@ -435,34 +429,20 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <div className="bg-flakes" aria-hidden="true">
-        {DECORATIVE_FLAKES.map((flake, idx) => (
-          <span
-            key={idx}
-            className="bg-flake"
-            style={{
-              left: flake.left,
-              animationDuration: flake.duration,
-              animationDelay: flake.delay,
-            }}
-          >
-            <DecorativeFlake size={flake.size} />
-          </span>
-        ))}
-      </div>
-
-      <SnowfallCanvas active={midnightMode} />
+      <SnowfallCanvas snowLevel={snowLevel} midnightMode={midnightMode} />
 
       <main className={`page-container ${midnightMode ? 'has-telemetry' : ''}`}>
         <Header
           cityTempC={state?.cityTempC ?? 5}
           storeMode={telemetry?.storeMode ?? 'memory'}
           midnightMode={midnightMode}
+          snowLevel={snowLevel}
           syncing={syncing}
           resetting={resetting}
           onSync={() => void loadState(false)}
           onReset={() => void handleReset()}
           onWeatherTap={handleWeatherTap}
+          onSnowBoost={handleSnowBoost}
           onLockTap={handleLockTap}
         />
 

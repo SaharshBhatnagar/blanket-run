@@ -1,14 +1,25 @@
 import { Database, Lock, RefreshCw, RotateCcw, Snowflake } from 'lucide-react';
 
+export type SnowLevel = 0 | 1 | 2 | 3;
+
+const SNOW_LABELS: Record<SnowLevel, string> = {
+  0: 'Calm',
+  1: 'Flurry',
+  2: 'Cold Front',
+  3: 'Blizzard',
+};
+
 interface HeaderProps {
   cityTempC: number;
   storeMode: string;
   midnightMode: boolean;
+  snowLevel: SnowLevel;
   syncing: boolean;
   resetting: boolean;
   onSync: () => void;
   onReset: () => void;
   onWeatherTap: () => void;
+  onSnowBoost: () => void;
   onLockTap: () => void;
 }
 
@@ -78,18 +89,92 @@ function BlanketRunLogo() {
   );
 }
 
+const CRYSTAL_ANGLES = [0, 60, 120, 180, 240, 300];
+
+function FrostCrystalIcon() {
+  return (
+    <svg
+      width="20"
+      height="20"
+      viewBox="0 0 28 28"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="fc-arm-cobalt" x1="14" y1="2" x2="14" y2="26" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#38BDF8" />
+          <stop offset="52%" stopColor="#2563EB" />
+          <stop offset="100%" stopColor="#1D4ED8" />
+        </linearGradient>
+      </defs>
+      {CRYSTAL_ANGLES.map((angle) => (
+        <g key={angle} transform={`rotate(${angle} 14 14)`}>
+          <polygon
+            points="14,2.2 16.4,6.4 15.2,11.6 14,13.6 12.8,11.6 11.6,6.4"
+            fill="url(#fc-arm-cobalt)"
+            stroke="#0F172A"
+            strokeWidth="0.65"
+            strokeLinejoin="round"
+          />
+          <polygon
+            points="14,2.2 15.5,5.2 14,7.6 12.5,5.2"
+            fill="#FFFFFF"
+            stroke="#0F172A"
+            strokeWidth="0.5"
+            strokeLinejoin="round"
+          />
+          <line
+            x1="14"
+            y1="7.6"
+            x2="11.2"
+            y2="9.4"
+            stroke="#38BDF8"
+            strokeWidth="1.05"
+            strokeLinecap="round"
+          />
+          <line
+            x1="14"
+            y1="7.6"
+            x2="16.8"
+            y2="9.4"
+            stroke="#2563EB"
+            strokeWidth="1.05"
+            strokeLinecap="round"
+          />
+        </g>
+      ))}
+      <polygon
+        points="14,10.2 17.3,12.1 17.3,15.9 14,17.8 10.7,15.9 10.7,12.1"
+        fill="#38BDF8"
+        stroke="#0F172A"
+        strokeWidth="0.65"
+        strokeLinejoin="round"
+      />
+      <polygon
+        points="14,11.8 15.9,14 14,16.2 12.1,14"
+        fill="#FFFFFF"
+      />
+    </svg>
+  );
+}
+
 export function Header({
   cityTempC,
   storeMode,
   midnightMode,
+  snowLevel,
   syncing,
   resetting,
   onSync,
   onReset,
   onWeatherTap,
+  onSnowBoost,
   onLockTap,
 }: HeaderProps) {
   const isDynamo = storeMode.toLowerCase().includes('dynamo');
+  const nextLevel = ((snowLevel + 1) % 4) as SnowLevel;
+  const crystalAriaLabel = `Snowfall intensity: ${SNOW_LABELS[snowLevel]} (Level ${snowLevel}/3). Click to switch to ${SNOW_LABELS[nextLevel]}.`;
 
   return (
     <header className="top-header">
@@ -111,6 +196,17 @@ export function Header({
           <Snowflake size={14} strokeWidth={1.75} />
           <span className="mono">{cityTempC}°C</span>
           <span>Cold Wave · Delhi NCR</span>
+        </button>
+
+        <button
+          type="button"
+          className={`frost-crystal-btn level-${snowLevel}`}
+          onClick={onSnowBoost}
+          aria-label={crystalAriaLabel}
+          title={`Snowfall: ${SNOW_LABELS[snowLevel]} (${snowLevel}/3)`}
+        >
+          <FrostCrystalIcon />
+          {snowLevel > 0 && <span className="frost-level-pip">{snowLevel}</span>}
         </button>
 
         <button

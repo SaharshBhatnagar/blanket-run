@@ -27,6 +27,14 @@ function formatLease(leaseExpiresAt: number | null, now: number): string {
   return `${String(min).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
 }
 
+function compactShelterName(name: string): string {
+  return name
+    .replace(/\s+Rain Basera$/i, '')
+    .replace(/\s+Night Shelter$/i, '')
+    .replace(/\s+Footover Relief Camp$/i, ' Camp')
+    .replace(/\s+Transit Camp$/i, '');
+}
+
 export function HubPanel({
   hubs,
   bundles,
@@ -78,10 +86,15 @@ export function HubPanel({
             className="select"
             value={targetShelterId}
             onChange={(e) => onTargetShelterChange(e.target.value)}
+            title={
+              shelterMap.get(targetShelterId)
+                ? `${shelterMap.get(targetShelterId)!.name} (${shelterMap.get(targetShelterId)!.neededCount} needed, ${shelterMap.get(targetShelterId)!.nightTempC}°C)`
+                : undefined
+            }
           >
             {shelters.map((shelter) => (
               <option key={shelter.id} value={shelter.id}>
-                {shelter.name} ({shelter.neededCount} needed, {shelter.nightTempC}°C)
+                {compactShelterName(shelter.name)} ({shelter.neededCount} needed, {shelter.nightTempC}°C)
               </option>
             ))}
           </select>

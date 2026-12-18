@@ -50,7 +50,9 @@ export function ActivityFeed({ events }: ActivityFeedProps) {
             </p>
           </div>
         </div>
-        <span className="badge neutral mono">{events.length} events</span>
+        <span className="badge neutral mono">
+          {events.length} {events.length === 1 ? 'event' : 'events'}
+        </span>
       </div>
 
       {events.length === 0 ? (

@@ -170,8 +170,8 @@ function parseTelemetry(
   const headerLatency = Number(res.headers.get('x-latency-ms'));
   const latencyMs =
     Number.isFinite(headerLatency) && headerLatency > 0 ? headerLatency : fallbackLatencyMs;
-  const storeMode = res.headers.get('x-store-mode') ?? 'memory';
-  const requestId = res.headers.get('x-request-id') ?? 'local-req';
+  const storeMode = res.headers.get('x-store-mode')?.trim() || 'memory';
+  const requestId = res.headers.get('x-request-id')?.trim() || 'local-req';
   return {
     requestId,
     storeMode,

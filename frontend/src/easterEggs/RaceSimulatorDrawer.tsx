@@ -114,10 +114,18 @@ export function RaceSimulatorDrawer({
       const orderedRows = attempts.map((a) => a.row);
       setResults(orderedRows);
 
-      const latestWithState = [...attempts]
-        .reverse()
-        .find((a) => a.state !== undefined);
-      if (latestWithState?.state) {
+      const latestWithState = attempts
+        .filter((a): a is typeof a & { state: SystemState } => a.state !== undefined)
+        .sort((a, b) => {
+          if (b.state.metrics.conflictCount !== a.state.metrics.conflictCount) {
+            return b.state.metrics.conflictCount - a.state.metrics.conflictCount;
+          }
+          if (b.state.events.length !== a.state.events.length) {
+            return b.state.events.length - a.state.events.length;
+          }
+          return b.state.serverTime - a.state.serverTime;
+        })[0];
+      if (latestWithState) {
         onStateSync(latestWithState.state, latestWithState.telemetry);
       }
     } finally {
