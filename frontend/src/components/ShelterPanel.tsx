@@ -84,7 +84,7 @@ export function ShelterPanel({
                     </span>
                   ) : (
                     <span className={`badge mono ${isCritical ? 'crimson' : 'amber'}`}>
-                      Score {score}
+                      Priority {score}
                     </span>
                   )}
                 </div>
@@ -99,7 +99,7 @@ export function ShelterPanel({
 
               <div className="shelter-stats-row">
                 <span>
-                  Unmet need:{' '}
+                  Still needed:{' '}
                   <strong className="mono">
                     {shelter.neededCount} / {shelter.totalCapacity}
                   </strong>
@@ -107,7 +107,7 @@ export function ShelterPanel({
                 {incomingBundles.length > 0 && (
                   <span className={`badge ${isFull ? 'crimson' : 'frost'}`}>
                     {isFull && <AlertTriangle size={11} strokeWidth={1.75} />}
-                    {incomingBundles.length} bundle{incomingBundles.length === 1 ? '' : 's'} en route
+                    {incomingBundles.length} pack{incomingBundles.length === 1 ? '' : 's'} on the way
                   </span>
                 )}
               </div>
@@ -128,9 +128,12 @@ export function ShelterPanel({
                   type="button"
                   className="btn btn-xs"
                   onClick={() =>
-                    onUpdateDemand(shelter.id, Math.min(500, shelter.neededCount + 10))
+                    onUpdateDemand(
+                      shelter.id,
+                      Math.min(shelter.totalCapacity, shelter.neededCount + 10),
+                    )
                   }
-                  disabled={isBusy}
+                  disabled={isBusy || shelter.neededCount >= shelter.totalCapacity}
                 >
                   <Plus size={12} strokeWidth={1.75} />
                   <span>10</span>
@@ -142,7 +145,7 @@ export function ShelterPanel({
                   disabled={isBusy || shelter.neededCount === 0}
                 >
                   <AlertTriangle size={12} strokeWidth={1.75} />
-                  <span>Mark Shelter Full (0 needed)</span>
+                  <span>Mark Full (No Need)</span>
                 </button>
               </div>
             </div>

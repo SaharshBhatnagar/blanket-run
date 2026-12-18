@@ -12,7 +12,6 @@ import {
 import {
   type Bundle,
   type RerouteSuggestion,
-  type ResponseTelemetry,
   type SystemState,
   claimBundle,
   deliverBundle,
@@ -30,9 +29,9 @@ import { ShelterPanel } from './components/ShelterPanel';
 import { RaceSimulatorDrawer } from './easterEggs/RaceSimulatorDrawer';
 import { SnowfallCanvas, type SnowLevel, type WindMode } from './easterEggs/SnowfallCanvas';
 import { SnowmenCompanions } from './easterEggs/SnowmenCompanions';
-import { TelemetryBar } from './easterEggs/TelemetryBar';
 
-interface BannerNotice {
+interface ToastNotice {
+  id: number;
   tone: 'success' | 'error' | 'info';
   message: string;
 }
@@ -44,20 +43,18 @@ interface RerouteState {
 }
 
 function SnowRidgeFooter({
-  hasTelemetry,
   windMode,
   lanternActive,
   onCycleWind,
   onToggleLantern,
 }: {
-  hasTelemetry: boolean;
   windMode: WindMode;
   lanternActive: boolean;
   onCycleWind: () => void;
   onToggleLantern: () => void;
 }) {
   return (
-    <footer className={`snow-footer ${hasTelemetry ? 'has-telemetry' : ''}`}>
+    <footer className="snow-footer">
       <div className="snow-ridge-stage">
         <SnowmenCompanions
           windMode={windMode}
@@ -84,7 +81,7 @@ function SnowRidgeFooter({
       <div className="snow-footer-bar">
         <span>BlanketRun · Delhi-NCR Winter Relief Coordination</span>
         <span>|</span>
-        <span>Conditional Optimistic Locking & Transactional Delivery</span>
+        <span>Verified Volunteer Dispatch & Real-Time Rerouting</span>
       </div>
     </footer>
   );
@@ -92,12 +89,10 @@ function SnowRidgeFooter({
 
 export function App() {
   const [state, setState] = useState<SystemState | null>(null);
-  const [telemetry, setTelemetry] = useState<ResponseTelemetry | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [resetting, setResetting] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [banner, setBanner] = useState<BannerNotice | null>(null);
+  const [toast, setToast] = useState<ToastNotice | null>(null);
 
   const [activeTab, setActiveTab] = useState<'hubs' | 'shelters'>('hubs');
   const [selectedHubId, setSelectedHubId] = useState<string | null>(null);
@@ -119,6 +114,37 @@ export function App() {
 
   const weatherTapRef = useRef<{ count: number; lastTs: number }>({ count: 0, lastTs: 0 });
   const lockTapRef = useRef<{ count: number; lastTs: number }>({ count: 0, lastTs: 0 });
+  const toastTimerRef = useRef<number | null>(null);
+
+  const clearToastTimer = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+  }, []);
+
+  const showToast = useCallback(
+    (tone: ToastNotice['tone'], message: string) => {
+      clearToastTimer();
+      setToast({ id: Date.now(), tone, message });
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast(null);
+        toastTimerRef.current = null;
+      }, 5000);
+    },
+    [clearToastTimer],
+  );
+
+  const dismissToast = useCallback(() => {
+    clearToastTimer();
+    setToast(null);
+  }, [clearToastTimer]);
+
+  useEffect(() => {
+    return () => {
+      clearToastTimer();
+    };
+  }, [clearToastTimer]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1000);
@@ -143,9 +169,8 @@ export function App() {
     };
   }, [snowLevel]);
 
-  const applyState = useCallback((next: SystemState, nextTelemetry: ResponseTelemetry) => {
+  const applyState = useCallback((next: SystemState) => {
     setState(next);
-    setTelemetry(nextTelemetry);
     setTargetShelterId((current) => {
       if (current && next.shelters.some((s) => s.id === current)) {
         return current;
@@ -161,23 +186,21 @@ export function App() {
       } else {
         setSyncing(true);
       }
-      setLoadError(null);
       try {
         const res = await fetchState();
         if (!res.ok) {
-          setLoadError(`API responded with HTTP ${res.status}. Verify backend is running.`);
+          showToast('error', 'Unable to refresh dispatch data. Check if the server is running.');
           return;
         }
-        applyState(res.data, res.telemetry);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Unable to reach dispatch API.';
-        setLoadError(`${message}. Verify backend server is running and reachable.`);
+        applyState(res.data);
+      } catch {
+        showToast('error', 'Cannot reach the dispatch server right now. Please try again.');
       } finally {
         setLoading(false);
         setSyncing(false);
       }
     },
-    [applyState],
+    [applyState, showToast],
   );
 
   useEffect(() => {
@@ -190,16 +213,7 @@ export function App() {
     const count = ts - prev.lastTs < 2400 ? prev.count + 1 : 1;
     if (count >= 5) {
       weatherTapRef.current = { count: 0, lastTs: 0 };
-      setMidnightMode((enabled) => {
-        const next = !enabled;
-        setBanner({
-          tone: 'info',
-          message: next
-            ? 'Midnight Cold Wave mode active. Live header telemetry enabled below.'
-            : 'Returned to daylight glacial dispatch view.',
-        });
-        return next;
-      });
+      setMidnightMode((enabled) => !enabled);
     } else {
       weatherTapRef.current = { count, lastTs: ts };
     }
@@ -237,21 +251,15 @@ export function App() {
     try {
       const res = await resetDemo();
       if (res.ok && res.data.state) {
-        applyState(res.data.state, res.telemetry);
+        applyState(res.data.state);
         setSelectedHubId(null);
         setSelectedShelterId(null);
-        setBanner({
-          tone: 'success',
-          message: 'Seed data restored: 4 Delhi-NCR hubs, 8 open bundles, and 4 active shelters.',
-        });
+        showToast('success', 'Demo reset: 4 hubs, 8 ready packs, and 4 shelters restored.');
       } else {
-        setBanner({ tone: 'error', message: `Reset failed with HTTP ${res.status}.` });
+        showToast('error', 'Could not reset demo data. Please try again.');
       }
-    } catch (err) {
-      setBanner({
-        tone: 'error',
-        message: err instanceof Error ? err.message : 'Failed to reset demo.',
-      });
+    } catch {
+      showToast('error', 'Connection error while resetting demo data.');
     } finally {
       setResetting(false);
     }
@@ -261,7 +269,7 @@ export function App() {
     const actor = volunteerName.trim() || 'Aarav (Volunteer)';
     const shelter = targetShelterId || state?.shelters[0]?.id || '';
     if (!shelter) {
-      setBanner({ tone: 'error', message: 'Select a target shelter before claiming a bundle.' });
+      showToast('error', 'Select a target shelter before claiming a pack.');
       return;
     }
     setBusyBundleId(bundle.id);
@@ -273,28 +281,23 @@ export function App() {
         expectedVersion: bundle.version,
       });
       if (res.data.state) {
-        applyState(res.data.state, res.telemetry);
-      } else {
-        setTelemetry(res.telemetry);
+        applyState(res.data.state);
       }
       if (res.ok && res.data.bundle) {
-        setBanner({
-          tone: 'success',
-          message: res.data.reclaimed
-            ? `Reclaimed expired lease on ${bundle.id} as v${res.data.bundle.version}.`
-            : `Claimed ${bundle.id} atomically as v${res.data.bundle.version}. Route arc active.`,
-        });
+        showToast(
+          'success',
+          res.data.reclaimed
+            ? `Reclaimed ${bundle.title}. Route is now active.`
+            : `Claimed ${bundle.title}. Route is now active.`,
+        );
       } else {
-        setBanner({
-          tone: 'error',
-          message: res.data.error ?? `Claim rejected with HTTP ${res.status}.`,
-        });
+        showToast(
+          'error',
+          `Could not claim ${bundle.title}: another volunteer already reserved it.`,
+        );
       }
-    } catch (err) {
-      setBanner({
-        tone: 'error',
-        message: err instanceof Error ? err.message : 'Network error claiming bundle.',
-      });
+    } catch {
+      showToast('error', `Network issue while claiming ${bundle.title}. Please retry.`);
     } finally {
       setBusyBundleId(null);
     }
@@ -314,36 +317,28 @@ export function App() {
         targetShelterId: shelterId,
       });
       if (res.data.state) {
-        applyState(res.data.state, res.telemetry);
-      } else {
-        setTelemetry(res.telemetry);
+        applyState(res.data.state);
       }
       if (res.ok && res.data.shelter) {
-        setBanner({
-          tone: 'success',
-          message: `Delivered ${bundle.id} (${bundle.quantity} ${bundle.itemType}) to ${res.data.shelter.name}.`,
-        });
+        showToast(
+          'success',
+          `Delivered ${bundle.title} (${bundle.quantity} ${bundle.itemType}) to ${res.data.shelter.name}.`,
+        );
       } else if (res.status === 409) {
+        const cleanErr = (
+          res.data.error ?? 'This shelter no longer needs items. Choose another shelter below.'
+        ).replace(/^Transaction aborted:\s*/i, '');
         setRerouteModal({
           bundle,
-          errorMessage: res.data.error ?? 'Delivery transaction aborted due to shelter capacity change.',
+          errorMessage: cleanErr,
           suggestions: res.data.rerouteSuggestions ?? [],
         });
-        setBanner({
-          tone: 'error',
-          message: res.data.error ?? 'Delivery aborted with HTTP 409.',
-        });
+        showToast('error', `${bundle.title} needs a reroute: shelter is now full.`);
       } else {
-        setBanner({
-          tone: 'error',
-          message: res.data.error ?? `Delivery failed with HTTP ${res.status}.`,
-        });
+        showToast('error', `Could not confirm delivery for ${bundle.title}.`);
       }
-    } catch (err) {
-      setBanner({
-        tone: 'error',
-        message: err instanceof Error ? err.message : 'Network error delivering bundle.',
-      });
+    } catch {
+      showToast('error', `Network issue confirming delivery for ${bundle.title}.`);
     } finally {
       setBusyBundleId(null);
     }
@@ -363,28 +358,27 @@ export function App() {
         targetShelterId: alternateShelterId,
       });
       if (res.data.state) {
-        applyState(res.data.state, res.telemetry);
-      } else {
-        setTelemetry(res.telemetry);
+        applyState(res.data.state);
       }
       if (res.ok && res.data.shelter) {
         setRerouteModal(null);
-        setBanner({
-          tone: 'success',
-          message: `Rerouted and delivered ${bundle.id} to ${res.data.shelter.name}. Remaining need: ${res.data.shelter.neededCount}.`,
-        });
+        showToast(
+          'success',
+          `Rerouted and delivered ${bundle.title} to ${res.data.shelter.name}.`,
+        );
       } else {
+        const cleanErr = (res.data.error ?? 'Please choose another nearby shelter.').replace(
+          /^Transaction aborted:\s*/i,
+          '',
+        );
         setRerouteModal({
           bundle,
-          errorMessage: res.data.error ?? 'Reroute delivery aborted.',
+          errorMessage: cleanErr,
           suggestions: res.data.rerouteSuggestions ?? [],
         });
       }
-    } catch (err) {
-      setBanner({
-        tone: 'error',
-        message: err instanceof Error ? err.message : 'Network error rerouting bundle.',
-      });
+    } catch {
+      showToast('error', `Network issue rerouting ${bundle.title}.`);
     } finally {
       setRerouting(false);
     }
@@ -399,36 +393,28 @@ export function App() {
         actor: volunteerName.trim() || 'Field Coordinator',
       });
       if (res.data.state) {
-        applyState(res.data.state, res.telemetry);
-      } else {
-        setTelemetry(res.telemetry);
+        applyState(res.data.state);
       }
       if (res.ok && res.data.shelter) {
         const hasInbound = state?.bundles.some(
           (b) => b.status === 'CLAIMED' && b.targetShelterId === shelterId,
         );
         if (nextNeeded === 0 && hasInbound) {
-          setBanner({
-            tone: 'error',
-            message: `${res.data.shelter.name} marked full (0 needed). Active inbound arcs switched to Crimson Reroute Alert.`,
-          });
+          showToast(
+            'error',
+            `${res.data.shelter.name} is now full. Active deliveries to this shelter need rerouting.`,
+          );
         } else {
-          setBanner({
-            tone: 'info',
-            message: `${res.data.shelter.name} unmet demand set to ${res.data.shelter.neededCount}.`,
-          });
+          showToast(
+            'info',
+            `${res.data.shelter.name} need updated to ${res.data.shelter.neededCount}.`,
+          );
         }
       } else {
-        setBanner({
-          tone: 'error',
-          message: res.data.error ?? `Demand update failed with HTTP ${res.status}.`,
-        });
+        showToast('error', 'Could not update shelter need. Please try again.');
       }
-    } catch (err) {
-      setBanner({
-        tone: 'error',
-        message: err instanceof Error ? err.message : 'Network error updating demand.',
-      });
+    } catch {
+      showToast('error', 'Network issue updating shelter need.');
     } finally {
       setBusyShelterId(null);
     }
@@ -456,10 +442,31 @@ export function App() {
         windMode={windMode}
       />
 
-      <main className={`page-container ${midnightMode ? 'has-telemetry' : ''}`}>
+      {toast && (
+        <div className="toast-host" aria-live="polite">
+          <div key={toast.id} className={`toast ${toast.tone}`} role="status">
+            <div className="toast-inner">
+              {toast.tone === 'success' && <CheckCircle2 size={16} strokeWidth={1.75} />}
+              {toast.tone === 'error' && <AlertTriangle size={16} strokeWidth={1.75} />}
+              {toast.tone === 'info' && <AlertCircle size={16} strokeWidth={1.75} />}
+              <span>{toast.message}</span>
+            </div>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={dismissToast}
+              aria-label="Dismiss notification"
+              style={{ width: 24, height: 24, flexShrink: 0 }}
+            >
+              <X size={13} strokeWidth={1.75} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <main className="page-container">
         <Header
           cityTempC={state?.cityTempC ?? 5}
-          storeMode={telemetry?.storeMode ?? 'memory'}
           midnightMode={midnightMode}
           syncing={syncing}
           resetting={resetting}
@@ -469,72 +476,36 @@ export function App() {
           onLockTap={handleLockTap}
         />
 
-        {loadError && (
-          <div className="banner error" role="alert">
-            <div className="banner-inner">
-              <AlertCircle size={16} strokeWidth={1.75} />
-              <span>{loadError}</span>
-            </div>
-            <button
-              type="button"
-              className="btn btn-xs"
-              onClick={() => void loadState(false)}
-            >
-              Retry
-            </button>
-          </div>
-        )}
-
-        {banner && (
-          <div className={`banner ${banner.tone}`} role="status">
-            <div className="banner-inner">
-              {banner.tone === 'success' && <CheckCircle2 size={16} strokeWidth={1.75} />}
-              {banner.tone === 'error' && <AlertTriangle size={16} strokeWidth={1.75} />}
-              {banner.tone === 'info' && <AlertCircle size={16} strokeWidth={1.75} />}
-              <span>{banner.message}</span>
-            </div>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setBanner(null)}
-              aria-label="Dismiss notification"
-              style={{ width: 24, height: 24 }}
-            >
-              <X size={13} strokeWidth={1.75} />
-            </button>
-          </div>
-        )}
-
         <section className="kpi-grid" aria-label="Dispatch metrics">
           <div className="kpi-card frost">
             <div className="kpi-top">
-              <span className="kpi-label">Open Bundles</span>
+              <span className="kpi-label">Ready for Pickup</span>
               <span className="kpi-icon-wrap frost">
                 <Package size={15} strokeWidth={1.75} />
               </span>
             </div>
             <div className="kpi-value-row">
               <span className="kpi-value mono">{metrics?.totalOpenBundles ?? 0}</span>
-              <span className="kpi-meta">Ready to claim</span>
+              <span className="kpi-meta">Packs waiting</span>
             </div>
           </div>
 
           <div className="kpi-card amber">
             <div className="kpi-top">
-              <span className="kpi-label">In-Transit Leases</span>
+              <span className="kpi-label">On the Way</span>
               <span className="kpi-icon-wrap amber">
                 <Truck size={15} strokeWidth={1.75} />
               </span>
             </div>
             <div className="kpi-value-row">
               <span className="kpi-value mono">{metrics?.totalClaimedBundles ?? 0}</span>
-              <span className="kpi-meta">Active route arcs</span>
+              <span className="kpi-meta">Active deliveries</span>
             </div>
           </div>
 
           <div className="kpi-card emerald">
             <div className="kpi-top">
-              <span className="kpi-label">Units Delivered</span>
+              <span className="kpi-label">Items Delivered</span>
               <span className="kpi-icon-wrap emerald">
                 <CheckCircle2 size={15} strokeWidth={1.75} />
               </span>
@@ -542,14 +513,14 @@ export function App() {
             <div className="kpi-value-row">
               <span className="kpi-value mono">{metrics?.totalUnitsDelivered ?? 0}</span>
               <span className="kpi-meta mono">
-                {metrics?.totalDeliveredBundles ?? 0} bundles closed
+                {metrics?.totalDeliveredBundles ?? 0} packs delivered
               </span>
             </div>
           </div>
 
           <div className="kpi-card crimson">
             <div className="kpi-top">
-              <span className="kpi-label">Unmet Need / 409s Blocked</span>
+              <span className="kpi-label">Still Needed</span>
               <span className="kpi-icon-wrap crimson">
                 <Flame size={15} strokeWidth={1.75} />
               </span>
@@ -557,7 +528,7 @@ export function App() {
             <div className="kpi-value-row">
               <span className="kpi-value mono">{metrics?.totalUnitsNeeded ?? 0}</span>
               <span className="kpi-meta mono">
-                {metrics?.conflictCount ?? 0} conflicts blocked
+                {metrics?.conflictCount ?? 0} duplicate claims blocked
               </span>
             </div>
           </div>
@@ -567,8 +538,8 @@ export function App() {
           <section className="card">
             <div className="card-body">
               <div className="empty-state">
-                <strong>Connecting to Delhi-NCR dispatch backend...</strong>
-                <span>Loading collection hubs, active bundles, and shelter demand.</span>
+                <strong>Connecting to Delhi-NCR relief board...</strong>
+                <span>Loading pickup hubs, ready packs, and shelter needs.</span>
               </div>
             </div>
           </section>
@@ -609,7 +580,7 @@ export function App() {
                     onClick={() => setActiveTab('hubs')}
                   >
                     <Package size={15} strokeWidth={1.75} />
-                    <span>Collection Hubs & Claims</span>
+                    <span>Pickup Hubs</span>
                   </button>
                   <button
                     type="button"
@@ -619,7 +590,7 @@ export function App() {
                     onClick={() => setActiveTab('shelters')}
                   >
                     <Building2 size={15} strokeWidth={1.75} />
-                    <span>Shelters & Demand</span>
+                    <span>Shelters & Need</span>
                   </button>
                 </div>
 
@@ -653,13 +624,12 @@ export function App() {
               </section>
             </div>
 
-            <ActivityFeed events={state.events} />
+            <ActivityFeed events={state.events} bundles={state.bundles} />
           </>
         ) : null}
       </main>
 
       <SnowRidgeFooter
-        hasTelemetry={midnightMode}
         windMode={windMode}
         lanternActive={lanternActive}
         onCycleWind={handleCycleWind}
@@ -683,12 +653,6 @@ export function App() {
         shelters={state?.shelters ?? []}
         onClose={() => setRaceDrawerOpen(false)}
         onStateSync={applyState}
-      />
-
-      <TelemetryBar
-        visible={midnightMode}
-        telemetry={telemetry}
-        onExit={() => setMidnightMode(false)}
       />
     </div>
   );

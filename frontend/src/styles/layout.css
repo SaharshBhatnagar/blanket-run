@@ -58,18 +58,14 @@ select {
 .page-container {
   position: relative;
   z-index: 2;
-  width: min(95vw, 1520px);
-  max-width: 1520px;
+  width: min(94vw, 1320px);
+  max-width: 1320px;
   margin: 0 auto;
   padding: 16px 24px 24px;
   display: flex;
   flex-direction: column;
   gap: 18px;
   flex: 1;
-}
-
-.page-container.has-telemetry {
-  padding-bottom: 16px;
 }
 
 .top-header {
@@ -284,42 +280,82 @@ select {
   }
 }
 
-.banner {
+.toast-host {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: min(380px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.toast {
+  pointer-events: auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 14px;
+  padding: 10px 12px 10px 14px;
   border-radius: var(--radius-inner);
-  font-size: 0.84rem;
+  font-size: 0.83rem;
   font-weight: 500;
   border: 1.5px solid var(--border-subtle);
   background: var(--surface);
-  box-shadow: var(--shadow-card);
+  color: var(--ink-primary);
+  box-shadow: var(--shadow-modal);
+  animation: toastSlideIn 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.banner-inner {
+@keyframes toastSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.toast-inner {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
-.banner.success {
+.toast.success {
   border-color: var(--emerald-border);
-  background: var(--emerald-soft);
+  background: var(--surface);
   color: var(--emerald-ink);
 }
 
-.banner.error {
+.toast.error {
   border-color: var(--crimson-border);
-  background: var(--crimson-soft);
+  background: var(--surface);
   color: var(--crimson-ink);
 }
 
-.banner.info {
+.toast.info {
   border-color: var(--frost-border);
-  background: var(--frost-soft);
+  background: var(--surface);
   color: var(--frost-ink);
+}
+
+.banner-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-inner);
+  font-size: 0.84rem;
+  font-weight: 500;
+  border: 1.5px solid var(--crimson-border);
+  background: var(--crimson-soft);
+  color: var(--crimson-ink);
 }
 
 .kpi-grid {
@@ -1078,7 +1114,7 @@ select {
 
 .ledger-row {
   display: grid;
-  grid-template-columns: 84px 62px 132px 1fr 120px;
+  grid-template-columns: 80px 110px 1fr 130px;
   gap: 10px;
   align-items: center;
   padding: 9px 16px;
@@ -1267,7 +1303,7 @@ select {
 
 .race-row {
   display: grid;
-  grid-template-columns: 36px 96px 66px 46px 1fr;
+  grid-template-columns: 34px 86px 82px 72px 1fr;
   gap: 8px;
   align-items: center;
   padding: 8px 10px;
@@ -1300,71 +1336,23 @@ select {
   border-radius: 999px;
 }
 
-.telemetry-bar {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 35;
-  background: rgba(8, 16, 30, 0.94);
-  backdrop-filter: blur(10px);
-  border-top: 1.5px solid var(--frost-border);
-  color: #e2e8f0;
-  padding: 9px 18px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  flex-wrap: wrap;
-}
-
-.telemetry-items {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
-  font-size: 0.76rem;
-}
-
-.telemetry-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.telemetry-label {
-  color: #94a3b8;
-  font-weight: 500;
-}
-
-.telemetry-val {
-  color: #7dd3fc;
-  font-family: var(--font-mono);
-  font-weight: 600;
-}
-
 .snow-footer {
   position: relative;
-  z-index: 3;
+  z-index: 6;
   margin-top: auto;
   width: 100%;
   line-height: 0;
 }
 
-.snow-footer.has-telemetry {
-  background: var(--snow-fill-front);
-  padding-bottom: 58px;
-}
-
 .snow-ridge-stage {
   position: relative;
   width: 100%;
-  padding-top: 150px;
+  padding-top: 86px;
 }
 
 .snow-footer-svg {
   width: 100%;
-  height: 68px;
+  height: 58px;
   display: block;
 }
 
@@ -1384,9 +1372,9 @@ select {
 
 .snowman-slot {
   position: absolute;
-  bottom: 16px;
-  z-index: 3;
-  height: 196px;
+  bottom: 12px;
+  z-index: 6;
+  height: 114px;
   aspect-ratio: 112 / 140;
   width: auto;
   padding: 0;
@@ -1402,34 +1390,44 @@ select {
   transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), filter 200ms ease;
 }
 
-.snowman-svg {
+.snowman-pendulum,
+.snowman-rig {
   width: 100%;
   height: 100%;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.snowman-rope-wrap,
+.snowman-tie-knot {
+  display: none;
+}
+
+.snowman-svg {
+  width: 100%;
+  height: auto;
   display: block;
 }
 
 .snowman-left {
-  left: clamp(24px, 4vw, 72px);
-}
-
-.snowman-left:hover {
-  transform: translateY(-4px);
-}
-
-.snowman-left:active {
-  transform: translateY(-1px) scale(0.96);
+  left: clamp(10px, 3vw, 28px);
 }
 
 .snowman-right {
-  right: clamp(24px, 4vw, 72px);
+  right: clamp(10px, 3vw, 28px);
 }
 
+.snowman-left:hover,
 .snowman-right:hover {
-  transform: translateY(-4px);
+  transform: translateY(-3px);
 }
 
+.snowman-left:active,
 .snowman-right:active {
-  transform: translateY(-1px) scale(0.96);
+  transform: scale(0.96);
 }
 
 .snowman-right.lantern-lit {
@@ -1544,65 +1542,132 @@ select {
   }
 }
 
-@media (min-width: 2040px) {
+@keyframes pendulumSway {
+  0%,
+  100% {
+    transform: rotate(-1.8deg);
+  }
+  50% {
+    transform: rotate(1.8deg);
+  }
+}
+
+@keyframes swayKick {
+  0% {
+    transform: rotate(0deg);
+  }
+  20% {
+    transform: rotate(-6.5deg);
+  }
+  45% {
+    transform: rotate(5deg);
+  }
+  68% {
+    transform: rotate(-3deg);
+  }
+  86% {
+    transform: rotate(1.4deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@media (min-width: 1460px) {
   .snow-ridge-stage {
     padding-top: 0;
   }
 
+  .snow-footer-svg {
+    height: 68px;
+  }
+
   .snowman-slot {
-    bottom: 18px;
+    position: fixed;
+    top: 0;
+    bottom: auto;
     height: auto;
-    width: min(236px, calc((100vw - 1520px) / 2 - 48px));
-    aspect-ratio: 112 / 140;
+    aspect-ratio: auto;
+    width: min(185px, max(54px, calc((100vw - 1320px) / 2 - 20px)));
+    align-items: flex-start;
   }
 
   .snowman-left {
-    left: calc((100vw - 1520px) / 4);
+    left: calc((100vw - 1320px) / 4);
     transform: translateX(-50%);
   }
 
-  .snowman-left:hover {
-    transform: translate(-50%, -5px);
-  }
-
-  .snowman-left:active {
-    transform: translate(-50%, -1px) scale(0.96);
-  }
-
   .snowman-right {
-    right: calc((100vw - 1520px) / 4);
+    right: calc((100vw - 1320px) / 4);
     transform: translateX(50%);
   }
 
+  .snowman-left:hover {
+    transform: translateX(-50%);
+  }
+
   .snowman-right:hover {
-    transform: translate(50%, -5px);
+    transform: translateX(50%);
+  }
+
+  .snowman-left:active {
+    transform: translateX(-50%) scale(0.98);
   }
 
   .snowman-right:active {
-    transform: translate(50%, -1px) scale(0.96);
-  }
-}
-
-@media (max-width: 1039px) {
-  .snow-ridge-stage {
-    padding-top: 86px;
+    transform: translateX(50%) scale(0.98);
   }
 
-  .snow-footer-svg {
-    height: 58px;
+  .snowman-pendulum {
+    transform-origin: top center;
+    justify-content: flex-start;
   }
 
-  .snowman-slot {
-    bottom: 12px;
-    height: 116px;
+  .pendulum-left {
+    animation: pendulumSway 6.4s ease-in-out infinite;
   }
 
-  .snowman-left {
-    left: clamp(10px, 3vw, 28px);
+  .pendulum-right {
+    animation: pendulumSway 7.2s ease-in-out -2.4s infinite;
   }
 
-  .snowman-right {
-    right: clamp(10px, 3vw, 28px);
+  .snowman-rig {
+    transform-origin: top center;
+    justify-content: flex-start;
+  }
+
+  .snowman-rig.sway-kick {
+    animation: swayKick 1.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  .snowman-rope-wrap {
+    display: flex;
+    justify-content: center;
+    width: 100%;
+    pointer-events: none;
+  }
+
+  .rope-left {
+    padding-left: 0;
+  }
+
+  .rope-right {
+    padding-left: 14.28%;
+  }
+
+  .snowman-rope {
+    width: 21.43%;
+    height: auto;
+    display: block;
+    margin-bottom: -1px;
+  }
+
+  .snowman-tie-knot {
+    display: inline;
+  }
+
+  .snowman-ground-shadow {
+    display: none;
   }
 }
 

@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Flame, Lock, X, Zap } from 'lucide-react';
+import { Flame, ShieldCheck, X, Zap } from 'lucide-react';
 import type {
   Bundle,
   RaceAttemptResult,
-  ResponseTelemetry,
   Shelter,
   SystemState,
 } from '../api/client';
@@ -14,7 +13,7 @@ interface RaceSimulatorDrawerProps {
   bundles: Bundle[];
   shelters: Shelter[];
   onClose: () => void;
-  onStateSync: (state: SystemState, telemetry: ResponseTelemetry) => void;
+  onStateSync: (state: SystemState) => void;
 }
 
 const RACER_NAMES = [
@@ -42,7 +41,7 @@ export function RaceSimulatorDrawer({
   const [targetShelterId, setTargetShelterId] = useState<string>('');
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState<RaceAttemptResult[]>([]);
-  const [lastBundleLabel, setLastBundleLabel] = useState<string | null>(null);
+  const [lastPackTitle, setLastPackTitle] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -69,18 +68,17 @@ export function RaceSimulatorDrawer({
     }
     setRunning(true);
     setResults([]);
-    setLastBundleLabel(`${chosenBundle.id} (v${chosenBundle.version})`);
+    setLastPackTitle(chosenBundle.title);
 
     try {
       const attempts = await Promise.all(
         RACER_NAMES.map(async (name, idx): Promise<{
           row: RaceAttemptResult;
           state?: SystemState;
-          telemetry: ResponseTelemetry;
         }> => {
           const envelope = await claimBundle({
             bundleId: chosenBundle.id,
-            volunteerName: `${name} (Racer ${idx + 1})`,
+            volunteerName: `${name} (Volunteer ${idx + 1})`,
             targetShelterId,
             expectedVersion: chosenBundle.version,
           });
@@ -90,10 +88,7 @@ export function RaceSimulatorDrawer({
               : envelope.status === 409
                 ? 'CONFLICT'
                 : 'ERROR';
-          const message =
-            envelope.status === 200
-              ? `Locked v${envelope.data.bundle?.version ?? chosenBundle.version + 1}`
-              : envelope.data.error ?? `HTTP ${envelope.status}`;
+          const message = envelope.status === 200 ? 'Reserved' : 'Protected';
           return {
             row: {
               attemptIndex: idx + 1,
@@ -106,13 +101,11 @@ export function RaceSimulatorDrawer({
               message,
             },
             state: envelope.data.state,
-            telemetry: envelope.telemetry,
           };
         }),
       );
 
-      const orderedRows = attempts.map((a) => a.row);
-      setResults(orderedRows);
+      setResults(attempts.map((a) => a.row));
 
       const latestWithState = attempts
         .filter((a): a is typeof a & { state: SystemState } => a.state !== undefined)
@@ -126,7 +119,7 @@ export function RaceSimulatorDrawer({
           return b.state.serverTime - a.state.serverTime;
         })[0];
       if (latestWithState) {
-        onStateSync(latestWithState.state, latestWithState.telemetry);
+        onStateSync(latestWithState.state);
       }
     } finally {
       setRunning(false);
@@ -134,8 +127,10 @@ export function RaceSimulatorDrawer({
   };
 
   const wonCount = results.filter((r) => r.status === 200).length;
-  const conflictCount = results.filter((r) => r.status === 409).length;
-  const maxLatency = Math.max(1, ...results.map((r) => r.latencyMs));
+  const blockedCount = results.filter((r) => r.status === 409).length;
+  const peakLatency =
+    results.length > 0 ? Math.max(...results.map((r) => r.latencyMs)) : 0;
+  const barScale = Math.max(0.1, peakLatency);
 
   return (
     <div className="drawer-backdrop" role="dialog" aria-modal="true" aria-labelledby="race-title">
@@ -144,10 +139,10 @@ export function RaceSimulatorDrawer({
           <div>
             <h2 id="race-title" className="modal-title" style={{ color: 'var(--frost-ink)' }}>
               <Flame size={19} strokeWidth={1.75} />
-              <span>Race Condition Arena</span>
+              <span>Simultaneous Claim Test</span>
             </h2>
             <p className="card-subtitle" style={{ marginTop: 4 }}>
-              Fire 10 simultaneous POST claims to prove atomic conditional locking.
+              Simulate 10 volunteers claiming the same pack at once to verify duplicate protection.
             </p>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close drawer">
@@ -157,7 +152,7 @@ export function RaceSimulatorDrawer({
 
         <div className="drawer-body">
           <div className="field">
-            <label htmlFor="race-bundle-select">Target Open Bundle</label>
+            <label htmlFor="race-bundle-select">Pack to Test</label>
             <select
               id="race-bundle-select"
               className="select"
@@ -166,11 +161,11 @@ export function RaceSimulatorDrawer({
               disabled={running || openBundles.length === 0}
             >
               {openBundles.length === 0 ? (
-                <option value="">No open bundles available (reset demo)</option>
+                <option value="">No packs ready right now</option>
               ) : (
                 openBundles.map((b) => (
                   <option key={b.id} value={b.id}>
-                    {b.id} | {b.title} (v{b.version}, {b.quantity} {b.itemType})
+                    {b.title} ({b.quantity} {b.itemType})
                   </option>
                 ))
               )}
@@ -203,43 +198,49 @@ export function RaceSimulatorDrawer({
           >
             <Zap size={15} strokeWidth={1.75} />
             <span>
-              {running ? 'Firing 10 Concurrent Claims...' : 'Fire 10 Simultaneous Claims'}
+              {running ? 'Testing 10 Simultaneous Claims...' : 'Simulate 10 Volunteers Claiming'}
             </span>
           </button>
+
+          {openBundles.length === 0 && (
+            <div className="empty-state" style={{ padding: '12px 14px' }}>
+              <span>Click Reset Demo in the header to restore ready packs for a new test.</span>
+            </div>
+          )}
 
           {results.length > 0 && (
             <>
               <div className="race-summary">
                 <div className="race-stat emerald">
-                  <span className="kpi-label">200 OK Winner</span>
+                  <span className="kpi-label">Claimed</span>
                   <strong className="mono" style={{ fontSize: '1.35rem', color: 'var(--emerald-ink)' }}>
                     {wonCount}
                   </strong>
                 </div>
                 <div className="race-stat crimson">
-                  <span className="kpi-label">409 Conflicts</span>
+                  <span className="kpi-label">Duplicates Blocked</span>
                   <strong className="mono" style={{ fontSize: '1.35rem', color: 'var(--crimson-ink)' }}>
-                    {conflictCount}
+                    {blockedCount}
                   </strong>
                 </div>
                 <div className="race-stat frost">
-                  <span className="kpi-label">Peak Latency</span>
+                  <span className="kpi-label">Peak Time</span>
                   <strong className="mono" style={{ fontSize: '1.35rem', color: 'var(--frost-ink)' }}>
-                    {maxLatency.toFixed(1)}ms
+                    {peakLatency.toFixed(1)}ms
                   </strong>
                 </div>
               </div>
 
               <div className="bundle-meta" style={{ marginTop: 0 }}>
-                <Lock size={13} strokeWidth={1.75} />
+                <ShieldCheck size={13} strokeWidth={1.75} />
                 <span>
-                  Target: <strong className="mono">{lastBundleLabel}</strong> via Promise.all
+                  Pack tested: <strong>{lastPackTitle}</strong>
                 </span>
               </div>
 
               <div className="race-table">
                 {results.map((row) => {
-                  const widthPct = Math.max(8, Math.round((row.latencyMs / maxLatency) * 100));
+                  const widthPct = Math.max(8, Math.round((row.latencyMs / barScale) * 100));
                   const barColor =
                     row.status === 200 ? 'var(--emerald)' : 'var(--crimson)';
                   return (
@@ -252,13 +253,13 @@ export function RaceSimulatorDrawer({
                         {row.volunteerName}
                       </span>
                       <span
-                        className={`badge mono ${row.status === 200 ? 'emerald' : 'crimson'}`}
+                        className={`badge ${row.status === 200 ? 'emerald' : 'crimson'}`}
                         style={{ justifyContent: 'center' }}
                       >
-                        {row.status}
+                        {row.status === 200 ? 'CLAIMED' : 'BLOCKED'}
                       </span>
-                      <span className="mono" style={{ color: 'var(--ink-secondary)' }}>
-                        {row.version ? `v${row.version}` : 'lock'}
+                      <span style={{ color: 'var(--ink-secondary)', fontWeight: 600 }}>
+                        {row.status === 200 ? 'Reserved' : 'Protected'}
                       </span>
                       <div
                         className="race-latency-cell"

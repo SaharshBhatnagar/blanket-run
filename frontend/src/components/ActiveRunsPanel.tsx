@@ -38,14 +38,14 @@ export function ActiveRunsPanel({
         <div className="card-title-group">
           <Truck size={18} strokeWidth={1.75} color="var(--amber-strong)" />
           <div>
-            <h2 className="card-title">Active Transit Runs</h2>
+            <h2 className="card-title">Active Deliveries</h2>
             <p className="card-subtitle">
-              Live lease timers and one-click atomic delivery confirmation
+              Live pickup timers and one-click delivery confirmation
             </p>
           </div>
         </div>
         <span className={`badge mono ${claimed.length > 0 ? 'amber' : 'neutral'}`}>
-          {claimed.length} in transit
+          {claimed.length} on the way
         </span>
       </div>
 
@@ -53,8 +53,8 @@ export function ActiveRunsPanel({
         {claimed.length === 0 ? (
           <div className="empty-state">
             <Truck size={20} strokeWidth={1.75} />
-            <strong>No active transit leases right now</strong>
-            <span>Claim an open bundle in the right console to launch a route arc.</span>
+            <strong>No active deliveries right now</strong>
+            <span>Claim a pack in Pickup Hubs to start a delivery route.</span>
           </div>
         ) : (
           <div className="runs-list">
@@ -78,9 +78,7 @@ export function ActiveRunsPanel({
                   <div className="run-top">
                     <div>
                       <div className="run-title">
-                        <span className="mono">{bundle.id}</span>
                         <span>{bundle.title}</span>
-                        <span className="badge neutral mono">v{bundle.version}</span>
                       </div>
                       <div className="run-route">
                         <span>{hub?.name ?? bundle.hubId}</span>
@@ -100,7 +98,7 @@ export function ActiveRunsPanel({
                   <div className="run-bottom">
                     <div className="bundle-meta" style={{ marginTop: 0 }}>
                       <span>
-                        Carrier: <strong>{bundle.claimedBy ?? 'Volunteer'}</strong>
+                        Volunteer: <strong>{bundle.claimedBy ?? 'Volunteer'}</strong>
                       </span>
                       <span className="mono">
                         {bundle.quantity} {bundle.itemType}
@@ -131,9 +129,9 @@ export function ActiveRunsPanel({
                       )}
                       <span>
                         {isBusy
-                          ? 'Committing...'
+                          ? 'Confirming...'
                           : isFullShelter
-                            ? 'Confirm & Trigger Reroute'
+                            ? 'Confirm & Reroute'
                             : 'Confirm Delivery'}
                       </span>
                     </button>

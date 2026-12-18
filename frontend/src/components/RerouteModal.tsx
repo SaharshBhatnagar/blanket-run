@@ -10,6 +10,10 @@ interface RerouteModalProps {
   onClose: () => void;
 }
 
+function cleanMessage(raw: string): string {
+  return raw.replace(/^Transaction aborted:\s*/i, '').trim();
+}
+
 export function RerouteModal({
   bundle,
   errorMessage,
@@ -25,11 +29,11 @@ export function RerouteModal({
           <div>
             <h2 id="reroute-title" className="modal-title">
               <AlertTriangle size={19} strokeWidth={1.75} />
-              <span>409 Transactional Abort: Reroute Required</span>
+              <span>Shelter Full: Reroute Needed</span>
             </h2>
             <p className="card-subtitle" style={{ marginTop: 4, color: 'var(--crimson-ink)' }}>
-              Bundle <strong className="mono">{bundle.id}</strong> ({bundle.quantity}{' '}
-              {bundle.itemType}) stayed safely locked to {bundle.claimedBy}.
+              {bundle.title} ({bundle.quantity} {bundle.itemType}) is still reserved for{' '}
+              {bundle.claimedBy}.
             </p>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close modal">
@@ -38,18 +42,18 @@ export function RerouteModal({
         </div>
 
         <div className="modal-body">
-          <div className="banner error" style={{ boxShadow: 'none' }}>
-            <span>{errorMessage}</span>
+          <div className="banner-inline">
+            <span>{cleanMessage(errorMessage)}</span>
           </div>
 
           <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--ink-secondary)' }}>
-            Ranked Alternate Shelters (Atomic Reroute Targets)
+            Suggested Nearby Shelters
           </div>
 
           {suggestions.length === 0 ? (
             <div className="empty-state">
-              <span>No alternate shelters currently report unmet need.</span>
-              <span>Increase a shelter demand counter and retry delivery.</span>
+              <span>No nearby shelters currently need items.</span>
+              <span>Update a shelter need count and try again.</span>
             </div>
           ) : (
             <div className="suggestion-list">
@@ -65,7 +69,7 @@ export function RerouteModal({
                       <span
                         className={`badge mono ${suggestion.canFitFullBundle ? 'emerald' : 'neutral'}`}
                       >
-                        {suggestion.canFitFullBundle ? 'Full Fit' : 'Partial Fit'}
+                        {suggestion.canFitFullBundle ? 'Can take all' : 'Needs fewer'}
                       </span>
                     </div>
                     <div className="bundle-meta">
@@ -79,7 +83,7 @@ export function RerouteModal({
                         {suggestion.nightTempC}°C
                       </span>
                       <span className="mono">{suggestion.neededCount} needed</span>
-                      <span className="mono">Score {suggestion.urgencyScore}</span>
+                      <span className="mono">Priority {suggestion.urgencyScore}</span>
                     </div>
                   </div>
 
@@ -90,11 +94,11 @@ export function RerouteModal({
                     disabled={busy || !suggestion.canFitFullBundle}
                     title={
                       suggestion.canFitFullBundle
-                        ? 'Commit atomic delivery to this shelter'
-                        : 'Shelter unmet need is lower than bundle size'
+                        ? 'Deliver this pack to the selected shelter'
+                        : 'This shelter needs fewer items than the pack holds'
                     }
                   >
-                    <span>{busy ? 'Routing...' : 'Reroute & Deliver Now'}</span>
+                    <span>{busy ? 'Routing...' : 'Reroute & Deliver'}</span>
                     <ArrowRight size={14} strokeWidth={1.75} />
                   </button>
                 </div>

@@ -1,8 +1,7 @@
-import { Database, Lock, RefreshCw, RotateCcw, Snowflake } from 'lucide-react';
+import { Lock, RefreshCw, RotateCcw, Snowflake } from 'lucide-react';
 
 interface HeaderProps {
   cityTempC: number;
-  storeMode: string;
   midnightMode: boolean;
   syncing: boolean;
   resetting: boolean;
@@ -80,7 +79,6 @@ function BlanketRunLogo() {
 
 export function Header({
   cityTempC,
-  storeMode,
   midnightMode,
   syncing,
   resetting,
@@ -89,15 +87,13 @@ export function Header({
   onWeatherTap,
   onLockTap,
 }: HeaderProps) {
-  const isDynamo = storeMode.toLowerCase().includes('dynamo');
-
   return (
     <header className="top-header">
       <div className="brand-group">
         <BlanketRunLogo />
         <div>
           <h1 className="brand-title">BlanketRun</h1>
-          <p className="brand-subtitle">Delhi-NCR Winter Relief Atomic Dispatch</p>
+          <p className="brand-subtitle">Delhi-NCR Winter Relief Dispatch</p>
         </div>
       </div>
 
@@ -106,7 +102,7 @@ export function Header({
           type="button"
           className={`status-pill clickable ${midnightMode ? 'amber' : 'frost'}`}
           onClick={onWeatherTap}
-          title="Cold Wave Telemetry"
+          title="Delhi NCR temperature"
         >
           <Snowflake size={14} strokeWidth={1.75} />
           <span className="mono">{cityTempC}°C</span>
@@ -117,17 +113,11 @@ export function Header({
           type="button"
           className="status-pill clickable emerald"
           onClick={onLockTap}
-          title="Optimistic Concurrency Guard"
+          title="Duplicate claim protection"
         >
           <Lock size={14} strokeWidth={1.75} />
-          <span>Atomic Lock</span>
+          <span>Claim Guard</span>
         </button>
-
-        <span className={`status-pill ${isDynamo ? 'amber' : 'frost'}`}>
-          <span className="pill-dot" />
-          <Database size={13} strokeWidth={1.75} />
-          <span>{isDynamo ? 'DynamoDB' : 'Memory Store'}</span>
-        </span>
 
         <button
           type="button"

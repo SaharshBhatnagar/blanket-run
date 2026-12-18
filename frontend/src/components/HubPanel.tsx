@@ -160,7 +160,6 @@ export function HubPanel({
                 <div>
                   <h3 className="bundle-title">{bundle.title}</h3>
                   <div className="bundle-meta">
-                    <span className="mono">{bundle.id}</span>
                     <span>{hub?.name ?? bundle.hubId}</span>
                     <span className="mono">
                       {bundle.quantity} {bundle.itemType}
@@ -169,17 +168,16 @@ export function HubPanel({
                 </div>
 
                 <div className="bundle-badges">
-                  <span className="badge neutral mono">v{bundle.version}</span>
                   {bundle.status === 'OPEN' && (
                     <span className="badge frost">
                       <Package size={11} strokeWidth={1.75} />
-                      OPEN
+                      READY
                     </span>
                   )}
                   {bundle.status === 'CLAIMED' && (
                     <span className={`badge ${needsReroute || isExpired ? 'crimson' : 'amber'}`}>
                       <Clock size={11} strokeWidth={1.75} />
-                      {needsReroute ? 'REROUTE' : isExpired ? 'EXPIRED' : 'CLAIMED'}
+                      {needsReroute ? 'REROUTE' : isExpired ? 'EXPIRED' : 'ON THE WAY'}
                     </span>
                   )}
                   {bundle.status === 'DELIVERED' && (
@@ -200,7 +198,7 @@ export function HubPanel({
                   )}
                   {bundle.status === 'CLAIMED' && (
                     <span>
-                      Claimed by <strong>{bundle.claimedBy}</strong> to{' '}
+                      Picked up by <strong>{bundle.claimedBy}</strong> for{' '}
                       <strong>{targetShelter?.name ?? bundle.targetShelterId}</strong> (
                       <span className="mono">
                         {isExpired ? 'expired' : formatLease(bundle.leaseExpiresAt, now)}
@@ -224,7 +222,7 @@ export function HubPanel({
                     disabled={isBusy || !targetShelterId}
                   >
                     <ShieldCheck size={14} strokeWidth={1.75} />
-                    <span>{isBusy ? 'Locking...' : 'Claim Bundle'}</span>
+                    <span>{isBusy ? 'Claiming...' : 'Claim Pack'}</span>
                   </button>
                 )}
 
@@ -236,7 +234,7 @@ export function HubPanel({
                     disabled={isBusy || !targetShelterId}
                   >
                     <Send size={14} strokeWidth={1.75} />
-                    <span>{isBusy ? 'Reclaiming...' : 'Reclaim Expired'}</span>
+                    <span>{isBusy ? 'Reclaiming...' : 'Reclaim Pack'}</span>
                   </button>
                 )}
 
@@ -248,7 +246,7 @@ export function HubPanel({
                     disabled={isBusy}
                   >
                     <CheckCircle2 size={14} strokeWidth={1.75} />
-                    <span>{isBusy ? 'Committing...' : 'Deliver'}</span>
+                    <span>{isBusy ? 'Confirming...' : 'Confirm Delivery'}</span>
                   </button>
                 )}
               </div>
