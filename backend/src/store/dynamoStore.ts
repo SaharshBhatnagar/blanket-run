@@ -31,6 +31,8 @@ import type {
   DemandUpdateResult,
   DispatchEvent,
   Hub,
+  RerouteInput,
+  RerouteResult,
   Shelter,
   SystemState,
 } from '../types.js';
@@ -665,6 +667,324 @@ export class DynamoStore implements Store {
       rerouteSuggestions: [],
       state: await this.getState(),
     };
+  }
+
+  async rerouteBundle(input: RerouteInput): Promise<RerouteResult> {
+    const now = Date.now();
+    const bundleId = input.bundleId.trim();
+    const targetShelterId = input.targetShelterId.trim();
+    const volunteerName = input.volunteerName.trim();
+
+    if (!bundleId) {
+      return {
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: 'bundleId is required and must be a non-empty string.',
+        state: await this.getState(),
+      };
+    }
+
+    if (!targetShelterId) {
+      return {
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: 'targetShelterId is required and must be a non-empty string.',
+        state: await this.getState(),
+      };
+    }
+
+    if (
+      typeof input.expectedVersion !== 'number' ||
+      !Number.isFinite(input.expectedVersion) ||
+      !Number.isInteger(input.expectedVersion) ||
+      input.expectedVersion < 1
+    ) {
+      return {
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: 'expectedVersion is required and must be a positive integer.',
+        state: await this.getState(),
+      };
+    }
+
+    const [bundle, targetShelter, allShelters] = await Promise.all([
+      this.getBundle(bundleId),
+      this.getShelter(targetShelterId),
+      this.queryPartition<Shelter>('SHELTER'),
+    ]);
+
+    if (!bundle) {
+      return {
+        ok: false,
+        code: 'NOT_FOUND',
+        error: 'The requested relief pack was not found.',
+        state: await this.getState(),
+      };
+    }
+
+    if (!targetShelter) {
+      return {
+        ok: false,
+        code: 'NOT_FOUND',
+        error: 'The selected shelter was not found.',
+        rerouteSuggestions: rankRerouteSuggestions(
+          allShelters,
+          targetShelterId,
+          bundle.quantity,
+        ),
+        state: await this.getState(),
+      };
+    }
+
+    const actor = volunteerName || bundle.claimedBy || 'Volunteer';
+
+    if (bundle.status !== 'CLAIMED') {
+      const reason =
+        bundle.status === 'DELIVERED'
+          ? `${bundle.title} has already been delivered.`
+          : `${bundle.title} must be claimed before rerouting.`;
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        error: reason,
+        state: await this.getState(),
+      };
+    }
+
+    if (bundle.version !== input.expectedVersion) {
+      const reason = `${bundle.title} was just updated by another volunteer. Please refresh and try again.`;
+      await this.putEvent({
+        type: 'CONFLICT',
+        message: `${actor} could not reroute ${bundle.title}: ${reason}`,
+        actor,
+        bundleId: bundle.id,
+        shelterId: targetShelter.id,
+        statusCode: 409,
+        timestamp: now,
+        metadata: {
+          expectedVersion: input.expectedVersion,
+          actualVersion: bundle.version,
+        },
+      });
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        error: reason,
+        state: await this.getState(),
+      };
+    }
+
+    if (bundle.leaseExpiresAt !== null && bundle.leaseExpiresAt <= now) {
+      const reason = `Pickup window expired for ${bundle.title}. Reclaim the pack before rerouting.`;
+      await this.putEvent({
+        type: 'CONFLICT',
+        message: `${actor} could not reroute ${bundle.title}: pickup window expired.`,
+        actor,
+        bundleId: bundle.id,
+        shelterId: targetShelter.id,
+        statusCode: 409,
+        timestamp: now,
+      });
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        error: reason,
+        state: await this.getState(),
+      };
+    }
+
+    if (targetShelter.neededCount <= 0) {
+      const suggestions = rankRerouteSuggestions(
+        allShelters,
+        targetShelter.id,
+        bundle.quantity,
+      );
+      const reason = `${targetShelter.name} is already full (0 needed). Choose another shelter.`;
+      await this.putEvent({
+        type: 'REROUTE_ABORT',
+        message: `Reroute paused for ${bundle.title} at ${targetShelter.name} (0 needed). ${suggestions.length} nearby option(s) suggested.`,
+        actor,
+        bundleId: bundle.id,
+        shelterId: targetShelter.id,
+        statusCode: 409,
+        timestamp: now,
+        metadata: {
+          shelterNeeded: 0,
+          bundleQty: bundle.quantity,
+          rerouteCount: suggestions.length,
+        },
+      });
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        error: reason,
+        rerouteSuggestions: suggestions,
+        state: await this.getState(),
+      };
+    }
+
+    const previousShelterName = bundle.targetShelterId
+      ? allShelters.find((s) => s.id === bundle.targetShelterId)?.name ?? 'previous shelter'
+      : 'previous shelter';
+    const leaseExpiresAt = now + DEFAULT_LEASE_MINUTES * 60_000;
+    const eventId = `evt-${now}-${randomUUID().slice(0, 8)}`;
+    const ttl = Math.floor(now / 1000) + EVENT_TTL_SECONDS;
+
+    const rerouteEvent: DispatchEvent = {
+      id: eventId,
+      type: 'REROUTE',
+      message: `${actor} rerouted ${bundle.title} from ${previousShelterName} to ${targetShelter.name}.`,
+      actor,
+      bundleId: bundle.id,
+      shelterId: targetShelter.id,
+      statusCode: 200,
+      timestamp: now,
+      ttl,
+      metadata: {
+        version: bundle.version + 1,
+        previousShelterId: bundle.targetShelterId,
+        targetShelterId: targetShelter.id,
+      },
+    };
+
+    try {
+      await this.docClient.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              ConditionCheck: {
+                TableName: this.tableName,
+                Key: { PK: 'SHELTER', SK: `SHELTER#${targetShelter.id}` },
+                ConditionExpression: 'attribute_exists(PK) AND neededCount > :zero',
+                ExpressionAttributeValues: {
+                  ':zero': 0,
+                },
+              },
+            },
+            {
+              Update: {
+                TableName: this.tableName,
+                Key: { PK: 'BUNDLE', SK: `BUNDLE#${bundle.id}` },
+                UpdateExpression:
+                  'SET #version = #version + :one, targetShelterId = :shelterId, leaseExpiresAt = :leaseExpiresAt',
+                ConditionExpression:
+                  'attribute_exists(PK) AND #status = :claimed AND #version = :expectedVersion AND leaseExpiresAt > :now',
+                ExpressionAttributeNames: {
+                  '#status': 'status',
+                  '#version': 'version',
+                },
+                ExpressionAttributeValues: {
+                  ':claimed': 'CLAIMED',
+                  ':one': 1,
+                  ':shelterId': targetShelter.id,
+                  ':leaseExpiresAt': leaseExpiresAt,
+                  ':expectedVersion': input.expectedVersion,
+                  ':now': now,
+                },
+              },
+            },
+            {
+              Put: {
+                TableName: this.tableName,
+                Item: {
+                  PK: 'EVENT',
+                  SK: eventSk(now, eventId),
+                  entityType: 'EVENT',
+                  ...rerouteEvent,
+                },
+              },
+            },
+          ],
+        }),
+      );
+
+      const state = await this.getState();
+      const updatedBundle = state.bundles.find((b) => b.id === bundle.id) ?? {
+        ...bundle,
+        version: bundle.version + 1,
+        targetShelterId: targetShelter.id,
+        leaseExpiresAt,
+      };
+      const updatedShelter =
+        state.shelters.find((s) => s.id === targetShelter.id) ?? targetShelter;
+
+      return {
+        ok: true,
+        bundle: updatedBundle,
+        shelter: updatedShelter,
+        state,
+      };
+    } catch (error) {
+      if (!isAwsError(error, 'TransactionCanceledException')) {
+        throw error;
+      }
+
+      const [freshBundle, freshShelter, freshShelters] = await Promise.all([
+        this.getBundle(bundle.id),
+        this.getShelter(targetShelter.id),
+        this.queryPartition<Shelter>('SHELTER'),
+      ]);
+      const checkNow = Date.now();
+
+      if (!freshShelter || freshShelter.neededCount <= 0) {
+        const suggestions = rankRerouteSuggestions(
+          freshShelters,
+          targetShelter.id,
+          bundle.quantity,
+        );
+        const reason = `${targetShelter.name} is already full (0 needed). Choose another shelter.`;
+        await this.putEvent({
+          type: 'REROUTE_ABORT',
+          message: `Reroute paused for ${bundle.title} at ${targetShelter.name} (0 needed). ${suggestions.length} nearby option(s) suggested.`,
+          actor,
+          bundleId: bundle.id,
+          shelterId: targetShelter.id,
+          statusCode: 409,
+          timestamp: checkNow,
+          metadata: {
+            shelterNeeded: 0,
+            bundleQty: bundle.quantity,
+            rerouteCount: suggestions.length,
+          },
+        });
+        return {
+          ok: false,
+          code: 'CONFLICT',
+          error: reason,
+          rerouteSuggestions: suggestions,
+          state: await this.getState(),
+        };
+      }
+
+      const leaseExpired =
+        freshBundle?.status === 'CLAIMED' &&
+        freshBundle.leaseExpiresAt !== null &&
+        freshBundle.leaseExpiresAt <= checkNow;
+      const reason = leaseExpired
+        ? `Pickup window expired for ${bundle.title}. Reclaim the pack before rerouting.`
+        : !freshBundle ||
+            freshBundle.status !== 'CLAIMED' ||
+            freshBundle.version !== input.expectedVersion
+          ? `${bundle.title} was just updated by another volunteer. Please refresh and try again.`
+          : `${bundle.title} could not be rerouted right now. Please retry.`;
+
+      await this.putEvent({
+        type: 'CONFLICT',
+        message: `${actor} could not reroute ${bundle.title}: ${reason}`,
+        actor,
+        bundleId: bundle.id,
+        shelterId: targetShelter.id,
+        statusCode: 409,
+        timestamp: checkNow,
+      });
+
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        error: reason,
+        state: await this.getState(),
+      };
+    }
   }
 
   async updateShelterDemand(input: DemandUpdateInput): Promise<DemandUpdateResult> {

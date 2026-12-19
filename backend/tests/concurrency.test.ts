@@ -194,6 +194,44 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
     }
 
     const bestAlternate = abortBody.rerouteSuggestions[0]!;
+    const claimedState = (await claimRes.json()) as ClaimApiResponse;
+    assert.ok(claimedState.bundle);
+
+    const rerouteStepRes = await fetch(
+      `${baseUrl}/api/bundles/${targetBundle.id}/reroute`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          volunteerName: 'Aarav',
+          targetShelterId: bestAlternate.shelterId,
+          expectedVersion: claimedState.bundle.version,
+        }),
+      },
+    );
+    assert.equal(rerouteStepRes.status, 200);
+    assert.ok(rerouteStepRes.headers.get('x-request-id'));
+    assert.equal(rerouteStepRes.headers.get('x-store-mode'), 'memory');
+    assert.ok(rerouteStepRes.headers.get('x-latency-ms'));
+
+    const rerouteStepBody = (await rerouteStepRes.json()) as DeliverApiResponse;
+    assert.equal(rerouteStepBody.bundle?.status, 'CLAIMED');
+    assert.equal(rerouteStepBody.bundle?.targetShelterId, bestAlternate.shelterId);
+    assert.equal(rerouteStepBody.bundle?.version, claimedState.bundle.version + 1);
+    const alternateAfterReroute = rerouteStepBody.state.shelters.find(
+      (s) => s.id === bestAlternate.shelterId,
+    );
+    assert.equal(alternateAfterReroute?.neededCount, bestAlternate.neededCount);
+
+    const rerouteEvent = rerouteStepBody.state.events.find((e) => e.type === 'REROUTE');
+    assert.ok(rerouteEvent);
+    assert.ok(rerouteEvent.message.includes(targetBundle.title));
+    assert.ok(rerouteEvent.message.includes(primaryShelter.name));
+    assert.ok(rerouteEvent.message.includes(bestAlternate.name));
+    assert.ok(!rerouteEvent.message.includes(targetBundle.id));
+    assert.ok(!rerouteEvent.message.includes(primaryShelter.id));
+    assert.ok(!rerouteEvent.message.includes(bestAlternate.shelterId));
+
     const rerouteDeliverRes = await fetch(
       `${baseUrl}/api/bundles/${targetBundle.id}/deliver`,
       {
@@ -220,9 +258,58 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
 
     const deliverEvent = rerouteBody.state.events.find((e) => e.type === 'DELIVER');
     assert.ok(deliverEvent);
-    assert.ok(deliverEvent.message.includes(primaryShelter.name));
-    assert.ok(!deliverEvent.message.includes(primaryShelter.id));
+    assert.ok(!deliverEvent.message.includes(bestAlternate.shelterId));
     assert.ok(!deliverEvent.message.includes(targetBundle.id));
+  });
+
+  it('rejects POST /api/bundles/:id/reroute to a full shelter with 409 and ranked alternates', async () => {
+    const initial = await resetSeed();
+    const targetBundle = initial.bundles[0];
+    const primaryShelter = initial.shelters[0];
+    const fullShelter = initial.shelters[1];
+    assert.ok(targetBundle && primaryShelter && fullShelter);
+
+    const claimRes = await fetch(`${baseUrl}/api/bundles/${targetBundle.id}/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        volunteerName: 'Kabir',
+        targetShelterId: primaryShelter.id,
+        expectedVersion: targetBundle.version,
+      }),
+    });
+    assert.equal(claimRes.status, 200);
+    const claimed = (await claimRes.json()) as ClaimApiResponse;
+    assert.ok(claimed.bundle);
+
+    const markFullRes = await fetch(`${baseUrl}/api/shelters/${fullShelter.id}/demand`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ neededCount: 0, actor: 'Shelter Desk' }),
+    });
+    assert.equal(markFullRes.status, 200);
+
+    const rerouteRes = await fetch(
+      `${baseUrl}/api/bundles/${targetBundle.id}/reroute`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          volunteerName: 'Kabir',
+          targetShelterId: fullShelter.id,
+          expectedVersion: claimed.bundle.version,
+        }),
+      },
+    );
+    assert.equal(rerouteRes.status, 409);
+
+    const body = (await rerouteRes.json()) as DeliverApiResponse;
+    assert.equal(
+      body.error,
+      `${fullShelter.name} is already full (0 needed). Choose another shelter.`,
+    );
+    assert.ok(body.rerouteSuggestions && body.rerouteSuggestions.length > 0);
+    assert.ok(body.rerouteSuggestions.every((s) => s.shelterId !== fullShelter.id));
   });
 
   it('allows partial-need delivery when 0 < shelter.neededCount < bundle.quantity and floors at 0', async () => {
@@ -446,5 +533,96 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
     assert.ok(batchCalls >= 2);
     assert.ok(queryConsistentFlags.length > 0 && queryConsistentFlags.every(Boolean));
     assert.ok(getConsistentFlags.length > 0 && getConsistentFlags.every(Boolean));
+
+    const capturedRerouteTxs: Array<Array<Record<string, unknown>>> = [];
+    const altShelterItem = {
+      PK: 'SHELTER',
+      SK: 'SHELTER#sh-yamuna-pushta',
+      entityType: 'SHELTER',
+      id: 'sh-yamuna-pushta',
+      name: 'Yamuna Pushta Night Shelter',
+      area: 'Geeta Colony Floodplain',
+      nightTempC: 5,
+      neededCount: 34,
+      totalCapacity: 75,
+      contactPerson: 'Sunita Devi',
+      orbitAngle: 80,
+    };
+
+    const rerouteFakeClient = {
+      async send(command: { constructor: { name: string }; input: Record<string, unknown> }) {
+        const name = command.constructor.name;
+        const input = command.input;
+        if (name === 'GetCommand') {
+          const key = input.Key as { PK: string; SK: string };
+          if (key.PK === 'BUNDLE') {
+            return { Item: { ...bundleItem } };
+          }
+          if (key.SK === 'SHELTER#sh-yamuna-pushta') {
+            return { Item: { ...altShelterItem } };
+          }
+          return { Item: { ...shelterItem } };
+        }
+        if (name === 'QueryCommand') {
+          const values = input.ExpressionAttributeValues as { ':pk': string };
+          if (values[':pk'] === 'SHELTER') {
+            return { Items: [{ ...shelterItem }, { ...altShelterItem }] };
+          }
+          if (values[':pk'] === 'BUNDLE') {
+            return {
+              Items: [
+                {
+                  ...bundleItem,
+                  version: bundleItem.version + 1,
+                  targetShelterId: altShelterItem.id,
+                },
+              ],
+            };
+          }
+          return { Items: [] };
+        }
+        if (name === 'TransactWriteCommand') {
+          capturedRerouteTxs.push(input.TransactItems as Array<Record<string, unknown>>);
+          return {};
+        }
+        throw new Error(`Unexpected command: ${name}`);
+      },
+    };
+
+    const rerouteDynamoStore = new DynamoStore(
+      'test-table',
+      rerouteFakeClient as unknown as DynamoDBDocumentClient,
+    );
+    const rerouteRes = await rerouteDynamoStore.rerouteBundle({
+      bundleId: 'bnd-101',
+      volunteerName: 'Aarav',
+      targetShelterId: 'sh-yamuna-pushta',
+      expectedVersion: 2,
+    });
+    assert.equal(rerouteRes.ok, true);
+    assert.equal(capturedRerouteTxs.length, 1);
+    const txItems = capturedRerouteTxs[0]!;
+    assert.equal(txItems.length, 3);
+    const condCheck = txItems[0]!.ConditionCheck as {
+      Key: { PK: string; SK: string };
+      ConditionExpression: string;
+    };
+    assert.deepEqual(condCheck.Key, { PK: 'SHELTER', SK: 'SHELTER#sh-yamuna-pushta' });
+    assert.equal(condCheck.ConditionExpression, 'attribute_exists(PK) AND neededCount > :zero');
+    const bundleUpdate = txItems[1]!.Update as {
+      Key: { PK: string; SK: string };
+      UpdateExpression: string;
+    };
+    assert.deepEqual(bundleUpdate.Key, { PK: 'BUNDLE', SK: 'BUNDLE#bnd-101' });
+    assert.ok(bundleUpdate.UpdateExpression.includes('targetShelterId = :shelterId'));
+    const eventPut = txItems[2]!.Put as {
+      Item: { type: string; statusCode: number; message: string };
+    };
+    assert.equal(eventPut.Item.type, 'REROUTE');
+    assert.equal(eventPut.Item.statusCode, 200);
+    assert.equal(
+      eventPut.Item.message,
+      'Aarav rerouted Heavy Wool Blankets Pack A from Kashmere Gate Rain Basera to Yamuna Pushta Night Shelter.',
+    );
   });
 });

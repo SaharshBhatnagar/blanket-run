@@ -17,6 +17,8 @@ import type {
   DemandUpdateResult,
   DispatchEvent,
   Hub,
+  RerouteInput,
+  RerouteResult,
   Shelter,
   SystemState,
 } from '../types.js';
@@ -335,6 +337,192 @@ export class MemoryStore implements Store {
       ok: true,
       bundle: { ...updatedBundle },
       shelter: { ...updatedShelter },
+      state: this.snapshot(now),
+    };
+  }
+
+  async rerouteBundle(input: RerouteInput): Promise<RerouteResult> {
+    const now = Date.now();
+    const bundleId = input.bundleId.trim();
+    const targetShelterId = input.targetShelterId.trim();
+    const volunteerName = input.volunteerName.trim();
+
+    if (!bundleId) {
+      return {
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: 'bundleId is required and must be a non-empty string.',
+        state: this.snapshot(now),
+      };
+    }
+
+    if (!targetShelterId) {
+      return {
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: 'targetShelterId is required and must be a non-empty string.',
+        state: this.snapshot(now),
+      };
+    }
+
+    if (
+      typeof input.expectedVersion !== 'number' ||
+      !Number.isFinite(input.expectedVersion) ||
+      !Number.isInteger(input.expectedVersion) ||
+      input.expectedVersion < 1
+    ) {
+      return {
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: 'expectedVersion is required and must be a positive integer.',
+        state: this.snapshot(now),
+      };
+    }
+
+    const bundle = this.bundles.get(bundleId);
+    if (!bundle) {
+      return {
+        ok: false,
+        code: 'NOT_FOUND',
+        error: 'The requested relief pack was not found.',
+        state: this.snapshot(now),
+      };
+    }
+
+    const targetShelter = this.shelters.get(targetShelterId);
+    if (!targetShelter) {
+      return {
+        ok: false,
+        code: 'NOT_FOUND',
+        error: 'The selected shelter was not found.',
+        rerouteSuggestions: rankRerouteSuggestions(
+          Array.from(this.shelters.values()),
+          targetShelterId,
+          bundle.quantity,
+        ),
+        state: this.snapshot(now),
+      };
+    }
+
+    const actor = volunteerName || bundle.claimedBy || 'Volunteer';
+
+    if (bundle.status !== 'CLAIMED') {
+      const reason =
+        bundle.status === 'DELIVERED'
+          ? `${bundle.title} has already been delivered.`
+          : `${bundle.title} must be claimed before rerouting.`;
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        error: reason,
+        state: this.snapshot(now),
+      };
+    }
+
+    if (bundle.version !== input.expectedVersion) {
+      const reason = `${bundle.title} was just updated by another volunteer. Please refresh and try again.`;
+      this.recordEvent({
+        type: 'CONFLICT',
+        message: `${actor} could not reroute ${bundle.title}: ${reason}`,
+        actor,
+        bundleId: bundle.id,
+        shelterId: targetShelter.id,
+        statusCode: 409,
+        timestamp: now,
+        metadata: {
+          expectedVersion: input.expectedVersion,
+          actualVersion: bundle.version,
+        },
+      });
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        error: reason,
+        state: this.snapshot(now),
+      };
+    }
+
+    if (bundle.leaseExpiresAt !== null && bundle.leaseExpiresAt <= now) {
+      const reason = `Pickup window expired for ${bundle.title}. Reclaim the pack before rerouting.`;
+      this.recordEvent({
+        type: 'CONFLICT',
+        message: `${actor} could not reroute ${bundle.title}: pickup window expired.`,
+        actor,
+        bundleId: bundle.id,
+        shelterId: targetShelter.id,
+        statusCode: 409,
+        timestamp: now,
+      });
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        error: reason,
+        state: this.snapshot(now),
+      };
+    }
+
+    if (targetShelter.neededCount <= 0) {
+      const suggestions = rankRerouteSuggestions(
+        Array.from(this.shelters.values()),
+        targetShelter.id,
+        bundle.quantity,
+      );
+      const reason = `${targetShelter.name} is already full (0 needed). Choose another shelter.`;
+      this.recordEvent({
+        type: 'REROUTE_ABORT',
+        message: `Reroute paused for ${bundle.title} at ${targetShelter.name} (0 needed). ${suggestions.length} nearby option(s) suggested.`,
+        actor,
+        bundleId: bundle.id,
+        shelterId: targetShelter.id,
+        statusCode: 409,
+        timestamp: now,
+        metadata: {
+          shelterNeeded: 0,
+          bundleQty: bundle.quantity,
+          rerouteCount: suggestions.length,
+        },
+      });
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        error: reason,
+        rerouteSuggestions: suggestions,
+        state: this.snapshot(now),
+      };
+    }
+
+    const previousShelterName = bundle.targetShelterId
+      ? this.shelters.get(bundle.targetShelterId)?.name ?? 'previous shelter'
+      : 'previous shelter';
+    const leaseExpiresAt = now + DEFAULT_LEASE_MINUTES * 60_000;
+
+    const updated: Bundle = {
+      ...bundle,
+      version: bundle.version + 1,
+      targetShelterId: targetShelter.id,
+      leaseExpiresAt,
+    };
+    this.bundles.set(updated.id, updated);
+
+    this.recordEvent({
+      type: 'REROUTE',
+      message: `${actor} rerouted ${updated.title} from ${previousShelterName} to ${targetShelter.name}.`,
+      actor,
+      bundleId: updated.id,
+      shelterId: targetShelter.id,
+      statusCode: 200,
+      timestamp: now,
+      metadata: {
+        version: updated.version,
+        previousShelterId: bundle.targetShelterId,
+        targetShelterId: targetShelter.id,
+      },
+    });
+
+    return {
+      ok: true,
+      bundle: { ...updated },
+      shelter: { ...targetShelter },
       state: this.snapshot(now),
     };
   }

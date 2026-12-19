@@ -9,6 +9,8 @@ import type {
   DemandUpdateResult,
   DispatchEvent,
   Hub,
+  RerouteInput,
+  RerouteResult,
   RerouteSuggestion,
   Shelter,
   StoreMode,
@@ -21,6 +23,7 @@ export interface Store {
   getState(): Promise<SystemState>;
   claimBundle(input: ClaimInput): Promise<ClaimResult>;
   deliverBundle(input: DeliverInput): Promise<DeliverResult>;
+  rerouteBundle(input: RerouteInput): Promise<RerouteResult>;
   updateShelterDemand(input: DemandUpdateInput): Promise<DemandUpdateResult>;
   resetDemo(): Promise<SystemState>;
 }

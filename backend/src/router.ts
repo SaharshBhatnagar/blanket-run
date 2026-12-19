@@ -2,6 +2,7 @@ import { performance } from 'node:perf_hooks';
 import { handleClaimBundle } from './handlers/claimHandler.js';
 import { handleDeliverBundle } from './handlers/deliverHandler.js';
 import { handleUpdateDemand } from './handlers/demandHandler.js';
+import { handleRerouteBundle } from './handlers/rerouteHandler.js';
 import { handleResetDemo } from './handlers/resetHandler.js';
 import { handleGetState } from './handlers/stateHandler.js';
 import type { Store } from './store/storeInterface.js';
@@ -74,6 +75,13 @@ export async function routeRequest(
     if (method === 'POST' && deliverMatch?.[1]) {
       const bundleId = decodeURIComponent(deliverMatch[1]);
       const result = await handleDeliverBundle(req, store, bundleId);
+      return finalize(result.statusCode, result.body);
+    }
+
+    const rerouteMatch = /^\/api\/bundles\/([^/]+)\/reroute$/.exec(path);
+    if (method === 'POST' && rerouteMatch?.[1]) {
+      const bundleId = decodeURIComponent(rerouteMatch[1]);
+      const result = await handleRerouteBundle(req, store, bundleId);
       return finalize(result.statusCode, result.body);
     }
 

@@ -89,6 +89,12 @@ Resources:
             ApiId: !Ref BlanketRunApi
             Path: /api/bundles/{id}/deliver
             Method: POST
+        RerouteBundle:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Path: /api/bundles/{id}/reroute
+            Method: POST
         UpdateShelterDemand:
           Type: HttpApi
           Properties:

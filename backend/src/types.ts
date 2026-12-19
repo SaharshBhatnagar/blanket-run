@@ -10,6 +10,7 @@ export type EventType =
   | 'RECLAIM'
   | 'DELIVER'
   | 'DEMAND_UPDATE'
+  | 'REROUTE'
   | 'REROUTE_ABORT'
   | 'RESET';
 
@@ -141,6 +142,28 @@ export interface DemandUpdateInput {
   neededCount: number;
   actor?: string;
 }
+
+export interface RerouteInput {
+  bundleId: string;
+  volunteerName: string;
+  targetShelterId: string;
+  expectedVersion: number;
+}
+
+export type RerouteResult =
+  | {
+      ok: true;
+      bundle: Bundle;
+      shelter: Shelter;
+      state: SystemState;
+    }
+  | {
+      ok: false;
+      code: 'NOT_FOUND' | 'BAD_REQUEST' | 'CONFLICT';
+      error: string;
+      rerouteSuggestions?: RerouteSuggestion[];
+      state: SystemState;
+    };
 
 export type DemandUpdateResult =
   | {
