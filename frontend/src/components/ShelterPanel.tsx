@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react';
 import { AlertTriangle, KeyRound, Minus, Plus, RefreshCw, ThermometerSnowflake } from 'lucide-react';
 import type { Bundle, Shelter } from '../api/client';
 
@@ -19,6 +20,101 @@ function urgencyScore(shelter: Shelter): number {
   const coldFactor = Math.max(0, 10 - shelter.nightTempC) * 8;
   const needFactor = shelter.neededCount * 2;
   return Math.round(coldFactor + needFactor);
+}
+
+interface DemandStepperProps {
+  shelterName: string;
+  neededCount: number;
+  totalCapacity: number;
+  disabled: boolean;
+  onCommit: (nextNeeded: number) => void;
+}
+
+function DemandStepper({
+  shelterName,
+  neededCount,
+  totalCapacity,
+  disabled,
+  onCommit,
+}: DemandStepperProps) {
+  const [isFocused, setIsFocused] = useState(false);
+  const [draft, setDraft] = useState(() => String(neededCount));
+  const skipBlurCommitRef = useRef(false);
+
+  const commitDraft = () => {
+    const trimmed = draft.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      setDraft(String(neededCount));
+      return;
+    }
+    const parsed = Number.parseInt(trimmed, 10);
+    if (!Number.isFinite(parsed)) {
+      setDraft(String(neededCount));
+      return;
+    }
+    const clamped = Math.min(totalCapacity, Math.max(0, parsed));
+    setDraft(String(clamped));
+    if (clamped !== neededCount) {
+      onCommit(clamped);
+    }
+  };
+
+  return (
+    <div className="demand-stepper" role="group" aria-label={`Adjust need for ${shelterName}`}>
+      <button
+        type="button"
+        className="demand-stepper-btn"
+        aria-label="Decrease need by 1"
+        onClick={() => onCommit(Math.max(0, neededCount - 1))}
+        disabled={disabled || neededCount === 0}
+      >
+        <Minus size={12} strokeWidth={1.75} />
+      </button>
+      <input
+        type="text"
+        inputMode="numeric"
+        className="demand-stepper-input mono"
+        aria-label={`Exact need for ${shelterName}`}
+        value={isFocused ? draft : String(neededCount)}
+        disabled={disabled}
+        onFocus={() => {
+          skipBlurCommitRef.current = false;
+          setDraft(String(neededCount));
+          setIsFocused(true);
+        }}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            commitDraft();
+            skipBlurCommitRef.current = true;
+            e.currentTarget.blur();
+          } else if (e.key === 'Escape') {
+            setDraft(String(neededCount));
+            skipBlurCommitRef.current = true;
+            e.currentTarget.blur();
+          }
+        }}
+        onBlur={() => {
+          if (skipBlurCommitRef.current) {
+            skipBlurCommitRef.current = false;
+            setIsFocused(false);
+            return;
+          }
+          commitDraft();
+          setIsFocused(false);
+        }}
+      />
+      <button
+        type="button"
+        className="demand-stepper-btn"
+        aria-label="Increase need by 1"
+        onClick={() => onCommit(Math.min(totalCapacity, neededCount + 1))}
+        disabled={disabled || neededCount >= totalCapacity}
+      >
+        <Plus size={12} strokeWidth={1.75} />
+      </button>
+    </div>
+  );
 }
 
 export function ShelterPanel({
@@ -52,6 +148,7 @@ export function ShelterPanel({
           const incomingBundles = bundles.filter(
             (b) => b.status === 'CLAIMED' && b.targetShelterId === shelter.id,
           );
+          const incomingUnits = incomingBundles.reduce((sum, b) => sum + b.quantity, 0);
           const fillRatio = Math.min(
             100,
             Math.round((shelter.neededCount / Math.max(1, shelter.totalCapacity)) * 100),
@@ -101,31 +198,13 @@ export function ShelterPanel({
               </div>
 
               <div className="shelter-controls">
-                <button
-                  type="button"
-                  className="btn btn-xs"
-                  onClick={() =>
-                    onUpdateDemand(shelter.id, Math.max(0, shelter.neededCount - 10))
-                  }
-                  disabled={isBusy || shelter.neededCount === 0}
-                >
-                  <Minus size={12} strokeWidth={1.75} />
-                  <span>10</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-xs"
-                  onClick={() =>
-                    onUpdateDemand(
-                      shelter.id,
-                      Math.min(shelter.totalCapacity, shelter.neededCount + 10),
-                    )
-                  }
-                  disabled={isBusy || shelter.neededCount >= shelter.totalCapacity}
-                >
-                  <Plus size={12} strokeWidth={1.75} />
-                  <span>10</span>
-                </button>
+                <DemandStepper
+                  shelterName={shelter.name}
+                  neededCount={shelter.neededCount}
+                  totalCapacity={shelter.totalCapacity}
+                  disabled={isBusy}
+                  onCommit={(nextNeeded) => onUpdateDemand(shelter.id, nextNeeded)}
+                />
                 <button
                   type="button"
                   className="btn btn-xs btn-crimson-outline"
@@ -140,7 +219,8 @@ export function ShelterPanel({
               {incomingBundles.length > 0 && (
                 <div className="incoming-section">
                   <div className="incoming-label">
-                    Incoming ({incomingBundles.length})
+                    Incoming ({incomingBundles.length}{' '}
+                    {incomingBundles.length === 1 ? 'pack' : 'packs'} · {incomingUnits} items)
                   </div>
                   <div className="incoming-list">
                     {incomingBundles.map((bundle) => {

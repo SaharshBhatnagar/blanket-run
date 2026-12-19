@@ -119,6 +119,8 @@ export function App() {
   const weatherTapRef = useRef<{ count: number; lastTs: number }>({ count: 0, lastTs: 0 });
   const lockTapRef = useRef<{ count: number; lastTs: number }>({ count: 0, lastTs: 0 });
   const toastTimerRef = useRef<number | null>(null);
+  const isBusyRef = useRef(false);
+  const pollInFlightRef = useRef(false);
 
   const clearToastTimer = useCallback(() => {
     if (toastTimerRef.current !== null) {
@@ -210,6 +212,61 @@ export function App() {
   useEffect(() => {
     void loadState(true);
   }, [loadState]);
+
+  useEffect(() => {
+    isBusyRef.current =
+      loading ||
+      syncing ||
+      resetting ||
+      busyBundleId !== null ||
+      busyShelterId !== null ||
+      busyOtpBundleId !== null ||
+      rerouting;
+  }, [loading, syncing, resetting, busyBundleId, busyShelterId, busyOtpBundleId, rerouting]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const runSilentPoll = async () => {
+      if (
+        cancelled ||
+        document.visibilityState !== 'visible' ||
+        isBusyRef.current ||
+        pollInFlightRef.current
+      ) {
+        return;
+      }
+      pollInFlightRef.current = true;
+      try {
+        const res = await fetchState();
+        if (!cancelled && !isBusyRef.current && res.ok) {
+          applyState(res.data);
+        }
+      } catch {
+        return;
+      } finally {
+        pollInFlightRef.current = false;
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      void runSilentPoll();
+    }, 4000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void runSilentPoll();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [applyState]);
 
   const handleToggleMidnight = () => {
     setMidnightMode((enabled) => !enabled);
@@ -480,10 +537,19 @@ export function App() {
   };
 
   const metrics = state?.metrics;
+  const bundles = state?.bundles ?? [];
   const openCount = metrics?.totalOpenBundles ?? 0;
   const claimedCount = metrics?.totalClaimedBundles ?? 0;
-  const deliveredBundles = metrics?.totalDeliveredBundles ?? 0;
+  const unitsAtHubs = bundles.reduce(
+    (sum, b) => (b.status === 'OPEN' ? sum + b.quantity : sum),
+    0,
+  );
+  const unitsInTransit = bundles.reduce(
+    (sum, b) => (b.status === 'CLAIMED' ? sum + b.quantity : sum),
+    0,
+  );
   const unitsDelivered = metrics?.totalUnitsDelivered ?? 0;
+  const totalDonatedUnits = unitsAtHubs + unitsInTransit + unitsDelivered;
   const unitsNeeded = metrics?.totalUnitsNeeded ?? 0;
   const conflictCount = metrics?.conflictCount ?? 0;
 
@@ -537,19 +603,19 @@ export function App() {
         <div className="summary-strip" aria-label="Dispatch summary">
           <div className="summary-items">
             <span>
-              <strong className="mono">{openCount}</strong> ready
+              <strong className="mono">{totalDonatedUnits}</strong> donated
             </span>
             <span className="summary-dot">·</span>
             <span>
-              <strong className="mono">{claimedCount}</strong> on the way
+              <strong className="mono">{unitsAtHubs}</strong> at hubs
             </span>
             <span className="summary-dot">·</span>
             <span>
-              <strong className="mono">{unitsDelivered}</strong> delivered (
-              <span className="mono">
-                {deliveredBundles} {deliveredBundles === 1 ? 'pack' : 'packs'}
-              </span>
-              )
+              <strong className="mono">{unitsInTransit}</strong> on the way
+            </span>
+            <span className="summary-dot">·</span>
+            <span>
+              <strong className="mono">{unitsDelivered}</strong> delivered
             </span>
             <span className="summary-dot">·</span>
             <span>
