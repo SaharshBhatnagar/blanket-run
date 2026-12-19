@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
+import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { createLocalServer } from '../src/localServer.js';
+import { DynamoStore } from '../src/store/dynamoStore.js';
 import { MemoryStore } from '../src/store/memoryStore.js';
 import type { Bundle, RerouteSuggestion, SystemState } from '../src/types.js';
 
@@ -174,7 +176,10 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
     assert.equal(deliverRes.status, 409);
 
     const abortBody = (await deliverRes.json()) as DeliverApiResponse;
-    assert.ok(abortBody.error?.includes('Transaction aborted'));
+    assert.ok(abortBody.error?.includes('is now full (0 needed)'));
+    assert.ok(abortBody.error?.includes(targetBundle.title));
+    assert.ok(!abortBody.error?.includes('Transaction aborted'));
+    assert.ok(!abortBody.error?.includes(targetBundle.id));
     assert.ok(abortBody.rerouteSuggestions && abortBody.rerouteSuggestions.length > 0);
     assert.ok(
       abortBody.rerouteSuggestions.every((s) => s.shelterId !== primaryShelter.id),
@@ -212,5 +217,234 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
       updatedAlternate?.neededCount,
       bestAlternate.neededCount - targetBundle.quantity,
     );
+
+    const deliverEvent = rerouteBody.state.events.find((e) => e.type === 'DELIVER');
+    assert.ok(deliverEvent);
+    assert.ok(deliverEvent.message.includes(primaryShelter.name));
+    assert.ok(!deliverEvent.message.includes(primaryShelter.id));
+    assert.ok(!deliverEvent.message.includes(targetBundle.id));
+  });
+
+  it('allows partial-need delivery when 0 < shelter.neededCount < bundle.quantity and floors at 0', async () => {
+    const initial = await resetSeed();
+    const targetBundle = initial.bundles.find((b) => b.quantity > 5);
+    const targetShelter = initial.shelters[0];
+    assert.ok(targetBundle && targetShelter);
+
+    const claimRes = await fetch(`${baseUrl}/api/bundles/${targetBundle.id}/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        volunteerName: 'Meera',
+        targetShelterId: targetShelter.id,
+        expectedVersion: targetBundle.version,
+      }),
+    });
+    assert.equal(claimRes.status, 200);
+
+    const demandRes = await fetch(`${baseUrl}/api/shelters/${targetShelter.id}/demand`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ neededCount: 5, actor: 'Shelter Desk' }),
+    });
+    assert.equal(demandRes.status, 200);
+
+    const deliverRes = await fetch(`${baseUrl}/api/bundles/${targetBundle.id}/deliver`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        volunteerName: 'Meera',
+        targetShelterId: targetShelter.id,
+      }),
+    });
+    assert.equal(deliverRes.status, 200);
+
+    const body = (await deliverRes.json()) as DeliverApiResponse;
+    assert.equal(body.bundle?.status, 'DELIVERED');
+    assert.equal(body.bundle?.deliveredToShelterId, targetShelter.id);
+
+    const updatedShelter = body.state.shelters.find((s) => s.id === targetShelter.id);
+    assert.equal(updatedShelter?.neededCount, 0);
+  });
+
+  it('rejects shelter demand updates above totalCapacity with 400 Bad Request', async () => {
+    const initial = await resetSeed();
+    const targetShelter = initial.shelters[0];
+    assert.ok(targetShelter);
+
+    const overRes = await fetch(`${baseUrl}/api/shelters/${targetShelter.id}/demand`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ neededCount: targetShelter.totalCapacity + 1 }),
+    });
+    assert.equal(overRes.status, 400);
+    const overBody = (await overRes.json()) as { error?: string };
+    assert.equal(
+      overBody.error,
+      `neededCount must be an integer between 0 and ${targetShelter.totalCapacity}.`,
+    );
+
+    const hugeRes = await fetch(`${baseUrl}/api/shelters/${targetShelter.id}/demand`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ neededCount: 600 }),
+    });
+    assert.equal(hugeRes.status, 400);
+    const hugeBody = (await hugeRes.json()) as { error?: string };
+    assert.equal(
+      hugeBody.error,
+      `neededCount must be an integer between 0 and ${targetShelter.totalCapacity}.`,
+    );
+  });
+
+  it('hardens DynamoStore with ConsistentRead, tx retry, pagination, and batch backoff', async () => {
+    const queryConsistentFlags: boolean[] = [];
+    const getConsistentFlags: boolean[] = [];
+    const queryStartKeys: Array<Record<string, unknown> | undefined> = [];
+    const seenExpectedNeeded: number[] = [];
+    let txCalls = 0;
+    let batchCalls = 0;
+    let shelterReadCount = 0;
+    let resetQueryPage = 0;
+    const now = Date.now();
+
+    const bundleItem = {
+      PK: 'BUNDLE',
+      SK: 'BUNDLE#bnd-101',
+      entityType: 'BUNDLE',
+      id: 'bnd-101',
+      hubId: 'hub-gn-gate',
+      title: 'Heavy Wool Blankets Pack A',
+      itemType: 'Blankets',
+      quantity: 12,
+      status: 'CLAIMED',
+      version: 2,
+      claimedBy: 'Aarav',
+      targetShelterId: 'sh-kashmere-gate',
+      claimedAt: now - 5_000,
+      leaseExpiresAt: now + 60_000,
+      deliveredAt: null,
+      deliveredToShelterId: null,
+    };
+
+    const shelterItem = {
+      PK: 'SHELTER',
+      SK: 'SHELTER#sh-kashmere-gate',
+      entityType: 'SHELTER',
+      id: 'sh-kashmere-gate',
+      name: 'Kashmere Gate Rain Basera',
+      area: 'ISBT North Gate',
+      nightTempC: 4,
+      neededCount: 18,
+      totalCapacity: 60,
+      contactPerson: 'Rajesh Kumar',
+      orbitAngle: 350,
+    };
+
+    const fakeDocClient = {
+      async send(command: { constructor: { name: string }; input: Record<string, unknown> }) {
+        const name = command.constructor.name;
+        const input = command.input;
+
+        if (name === 'GetCommand') {
+          getConsistentFlags.push(Boolean(input.ConsistentRead));
+          const key = input.Key as { PK: string; SK: string };
+          if (key.PK === 'BUNDLE') {
+            return { Item: { ...bundleItem } };
+          }
+          if (key.PK === 'SHELTER') {
+            shelterReadCount += 1;
+            const currentNeeded = shelterReadCount === 1 ? 18 : 7;
+            return { Item: { ...shelterItem, neededCount: currentNeeded } };
+          }
+          return { Item: undefined };
+        }
+
+        if (name === 'QueryCommand') {
+          queryConsistentFlags.push(Boolean(input.ConsistentRead));
+          const values = input.ExpressionAttributeValues as { ':pk': string };
+          if (input.ProjectionExpression === 'PK, SK') {
+            queryStartKeys.push(input.ExclusiveStartKey as Record<string, unknown> | undefined);
+            if (values[':pk'] === 'EVENT' && resetQueryPage === 0) {
+              resetQueryPage += 1;
+              return {
+                Items: [{ PK: 'EVENT', SK: 'EVENT#1' }],
+                LastEvaluatedKey: { PK: 'EVENT', SK: 'EVENT#1' },
+              };
+            }
+            return { Items: [{ PK: values[':pk'], SK: `${values[':pk']}#1` }] };
+          }
+          if (values[':pk'] === 'SHELTER') {
+            return { Items: [{ ...shelterItem, neededCount: 7 }] };
+          }
+          if (values[':pk'] === 'BUNDLE') {
+            return { Items: [{ ...bundleItem, status: 'DELIVERED', version: 3 }] };
+          }
+          return { Items: [] };
+        }
+
+        if (name === 'TransactWriteCommand') {
+          txCalls += 1;
+          const items = input.TransactItems as Array<{ Update?: { ExpressionAttributeValues?: Record<string, unknown> } }>;
+          const expected = items[1]?.Update?.ExpressionAttributeValues?.[':expectedNeeded'] as number;
+          seenExpectedNeeded.push(expected);
+          if (txCalls === 1) {
+            const err = new Error('Simulated concurrent shelter update');
+            err.name = 'TransactionCanceledException';
+            throw err;
+          }
+          return {};
+        }
+
+        if (name === 'BatchWriteCommand') {
+          batchCalls += 1;
+          const reqItems = input.RequestItems as Record<string, unknown[]>;
+          if (batchCalls === 1) {
+            return {
+              UnprocessedItems: {
+                'test-table': [reqItems['test-table']![0]],
+              },
+            };
+          }
+          return { UnprocessedItems: {} };
+        }
+
+        if (name === 'PutCommand') {
+          return {};
+        }
+
+        throw new Error(`Unexpected command: ${name}`);
+      },
+    };
+
+    const dynamoStore = new DynamoStore(
+      'test-table',
+      fakeDocClient as unknown as DynamoDBDocumentClient,
+    );
+
+    const deliverResult = await dynamoStore.deliverBundle({
+      bundleId: 'bnd-101',
+      volunteerName: 'Aarav',
+      targetShelterId: 'sh-kashmere-gate',
+    });
+    assert.equal(deliverResult.ok, true);
+    assert.equal(txCalls, 2);
+    assert.deepEqual(seenExpectedNeeded, [18, 7]);
+
+    const overCap = await dynamoStore.updateShelterDemand({
+      shelterId: 'sh-kashmere-gate',
+      neededCount: 61,
+    });
+    assert.equal(overCap.ok, false);
+    if (!overCap.ok) {
+      assert.equal(overCap.code, 'BAD_REQUEST');
+      assert.equal(overCap.error, 'neededCount must be an integer between 0 and 60.');
+    }
+
+    await dynamoStore.resetDemo();
+    assert.ok(queryStartKeys.some((k) => k !== undefined));
+    assert.ok(batchCalls >= 2);
+    assert.ok(queryConsistentFlags.length > 0 && queryConsistentFlags.every(Boolean));
+    assert.ok(getConsistentFlags.length > 0 && getConsistentFlags.every(Boolean));
   });
 });

@@ -17,12 +17,11 @@ export async function handleUpdateDemand(
   if (
     typeof body.neededCount !== 'number' ||
     !Number.isInteger(body.neededCount) ||
-    body.neededCount < 0 ||
-    body.neededCount > 500
+    body.neededCount < 0
   ) {
     return {
       statusCode: 400,
-      body: { error: 'neededCount must be an integer between 0 and 500.' },
+      body: { error: 'neededCount must be a non-negative integer.' },
     };
   }
 

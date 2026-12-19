@@ -50,6 +50,8 @@ interface DynamoItem {
 }
 
 const MAX_EVENTS_QUERY = 60;
+const MAX_BATCH_RETRIES = 5;
+const MAX_TX_RETRIES = 2;
 
 function stripMeta<T>(item: Record<string, unknown>): T {
   const copy: Record<string, unknown> = { ...item };
@@ -61,6 +63,26 @@ function stripMeta<T>(item: Record<string, unknown>): T {
 
 function eventSk(timestamp: number, id: string): string {
   return `EVENT#${String(timestamp).padStart(13, '0')}#${id}`;
+}
+
+function isAwsError(error: unknown, expectedName: string): boolean {
+  if (
+    expectedName === 'ConditionalCheckFailedException' &&
+    error instanceof ConditionalCheckFailedException
+  ) {
+    return true;
+  }
+  if (
+    expectedName === 'TransactionCanceledException' &&
+    error instanceof TransactionCanceledException
+  ) {
+    return true;
+  }
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: unknown }).name === expectedName
+  );
 }
 
 export class DynamoStore implements Store {
@@ -93,6 +115,7 @@ export class DynamoStore implements Store {
         ExpressionAttributeValues: { ':pk': pk },
         ScanIndexForward: options?.scanIndexForward ?? true,
         Limit: options?.limit,
+        ConsistentRead: true,
       }),
     );
     return (res.Items ?? []).map((item) => stripMeta<T>(item));
@@ -121,6 +144,7 @@ export class DynamoStore implements Store {
       new GetCommand({
         TableName: this.tableName,
         Key: { PK: 'BUNDLE', SK: `BUNDLE#${bundleId}` },
+        ConsistentRead: true,
       }),
     );
     return res.Item ? stripMeta<Bundle>(res.Item) : null;
@@ -131,6 +155,7 @@ export class DynamoStore implements Store {
       new GetCommand({
         TableName: this.tableName,
         Key: { PK: 'SHELTER', SK: `SHELTER#${shelterId}` },
+        ConsistentRead: true,
       }),
     );
     return res.Item ? stripMeta<Shelter>(res.Item) : null;
@@ -173,7 +198,7 @@ export class DynamoStore implements Store {
       return {
         ok: false,
         code: 'NOT_FOUND',
-        error: `Bundle ${input.bundleId} was not found.`,
+        error: 'The requested relief pack was not found.',
         state: await this.getState(),
       };
     }
@@ -182,7 +207,7 @@ export class DynamoStore implements Store {
       return {
         ok: false,
         code: 'NOT_FOUND',
-        error: `Target shelter ${input.targetShelterId} was not found.`,
+        error: 'The selected shelter was not found.',
         state: await this.getState(),
       };
     }
@@ -229,8 +254,8 @@ export class DynamoStore implements Store {
       await this.putEvent({
         type: wasExpiredReclaim ? 'RECLAIM' : 'CLAIM',
         message: wasExpiredReclaim
-          ? `${volunteerName} reclaimed expired lease on ${updated.id} (from ${existingBundle.claimedBy ?? 'unknown'}) targeting ${shelter.name} [v${updated.version}].`
-          : `${volunteerName} claimed ${updated.id} (${updated.quantity} ${updated.itemType}) for ${shelter.name} [v${updated.version}].`,
+          ? `${volunteerName} reclaimed expired pickup for ${updated.title} (from ${existingBundle.claimedBy ?? 'previous volunteer'}) heading to ${shelter.name}.`
+          : `${volunteerName} claimed ${updated.title} (${updated.quantity} ${updated.itemType}) for ${shelter.name}.`,
         actor: volunteerName,
         bundleId: updated.id,
         shelterId: shelter.id,
@@ -250,25 +275,30 @@ export class DynamoStore implements Store {
         state: await this.getState(),
       };
     } catch (error) {
-      if (error instanceof ConditionalCheckFailedException) {
+      if (isAwsError(error, 'ConditionalCheckFailedException')) {
         const latest = await this.getBundle(input.bundleId);
+        const packTitle = latest?.title ?? existingBundle.title;
         let reason: string;
+
         if (!latest) {
-          reason = `Bundle ${input.bundleId} is no longer available.`;
+          reason = `${existingBundle.title} is no longer available.`;
         } else if (latest.status === 'DELIVERED') {
-          reason = `Bundle ${latest.id} has already been delivered to ${latest.deliveredToShelterId}.`;
-        } else if (latest.version !== input.expectedVersion) {
-          reason = `Optimistic lock conflict on ${latest.id}: expected version v${input.expectedVersion}, current is v${latest.version}.`;
+          const deliveredShelter = latest.deliveredToShelterId
+            ? await this.getShelter(latest.deliveredToShelterId)
+            : null;
+          reason = `${packTitle} has already been delivered${deliveredShelter ? ` to ${deliveredShelter.name}` : ''}.`;
+        } else if (
+          latest.status === 'CLAIMED' &&
+          (latest.leaseExpiresAt === null || latest.leaseExpiresAt > now)
+        ) {
+          reason = `${packTitle} is already claimed by ${latest.claimedBy ?? 'another volunteer'}.`;
         } else {
-          const remainingSec = latest.leaseExpiresAt
-            ? Math.max(0, Math.ceil((latest.leaseExpiresAt - now) / 1000))
-            : 0;
-          reason = `Bundle ${latest.id} is actively claimed by ${latest.claimedBy} (${remainingSec}s remaining on lease).`;
+          reason = `${packTitle} was just updated by another volunteer. Please refresh and try again.`;
         }
 
         await this.putEvent({
           type: 'CONFLICT',
-          message: `${volunteerName} rejected on ${input.bundleId}: ${reason}`,
+          message: `${volunteerName} could not claim ${packTitle}: ${reason}`,
           actor: volunteerName,
           bundleId: input.bundleId,
           shelterId: input.targetShelterId,
@@ -305,7 +335,7 @@ export class DynamoStore implements Store {
       return {
         ok: false,
         code: 'NOT_FOUND',
-        error: `Bundle ${input.bundleId} was not found.`,
+        error: 'The requested relief pack was not found.',
         rerouteSuggestions: [],
         state: await this.getState(),
       };
@@ -315,7 +345,7 @@ export class DynamoStore implements Store {
       return {
         ok: false,
         code: 'NOT_FOUND',
-        error: `Target shelter ${input.targetShelterId} was not found.`,
+        error: 'The selected shelter was not found.',
         rerouteSuggestions: rankRerouteSuggestions(
           allShelters,
           input.targetShelterId,
@@ -328,8 +358,8 @@ export class DynamoStore implements Store {
     if (bundle.status !== 'CLAIMED') {
       const reason =
         bundle.status === 'DELIVERED'
-          ? `Bundle ${bundle.id} was already delivered.`
-          : `Bundle ${bundle.id} is OPEN and must be claimed before delivery.`;
+          ? `${bundle.title} has already been delivered.`
+          : `${bundle.title} must be claimed before delivery.`;
       return {
         ok: false,
         code: 'CONFLICT',
@@ -339,125 +369,195 @@ export class DynamoStore implements Store {
       };
     }
 
-    const eventId = `evt-${now}-${randomUUID().slice(0, 8)}`;
-    const ttl = Math.floor(now / 1000) + EVENT_TTL_SECONDS;
     const actor = volunteerName || bundle.claimedBy || 'Volunteer';
-    const reroutedNote =
-      bundle.targetShelterId && bundle.targetShelterId !== shelter.id
-        ? ` (rerouted from ${bundle.targetShelterId})`
-        : '';
 
-    const deliverEvent: DispatchEvent = {
-      id: eventId,
-      type: 'DELIVER',
-      message: `${actor} delivered ${bundle.id} (${bundle.quantity} ${bundle.itemType}) to ${shelter.name}${reroutedNote}.`,
-      actor,
-      bundleId: bundle.id,
-      shelterId: shelter.id,
-      statusCode: 200,
-      timestamp: now,
-      ttl,
-      metadata: {
-        version: bundle.version + 1,
-        deliveredQty: bundle.quantity,
-      },
-    };
+    if (bundle.leaseExpiresAt !== null && bundle.leaseExpiresAt <= now) {
+      const reason = `Pickup window expired for ${bundle.title}. Reclaim the pack before confirming delivery.`;
+      await this.putEvent({
+        type: 'CONFLICT',
+        message: `${actor} could not deliver ${bundle.title}: pickup window expired.`,
+        actor,
+        bundleId: bundle.id,
+        shelterId: shelter.id,
+        statusCode: 409,
+        timestamp: now,
+      });
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        error: reason,
+        rerouteSuggestions: [],
+        state: await this.getState(),
+      };
+    }
 
-    try {
-      await this.docClient.send(
-        new TransactWriteCommand({
-          TransactItems: [
-            {
-              Update: {
-                TableName: this.tableName,
-                Key: { PK: 'BUNDLE', SK: `BUNDLE#${bundle.id}` },
-                UpdateExpression:
-                  'SET #status = :delivered, #version = #version + :one, targetShelterId = :shelterId, deliveredAt = :now, deliveredToShelterId = :shelterId',
-                ConditionExpression:
-                  '#status = :claimed AND #version = :expectedVersion AND leaseExpiresAt > :now',
-                ExpressionAttributeNames: {
-                  '#status': 'status',
-                  '#version': 'version',
-                },
-                ExpressionAttributeValues: {
-                  ':delivered': 'DELIVERED',
-                  ':claimed': 'CLAIMED',
-                  ':one': 1,
-                  ':expectedVersion': bundle.version,
-                  ':shelterId': shelter.id,
-                  ':now': now,
-                },
-              },
-            },
-            {
-              Update: {
-                TableName: this.tableName,
-                Key: { PK: 'SHELTER', SK: `SHELTER#${shelter.id}` },
-                UpdateExpression: 'SET neededCount = neededCount - :qty',
-                ConditionExpression: 'attribute_exists(PK) AND neededCount >= :qty',
-                ExpressionAttributeValues: {
-                  ':qty': bundle.quantity,
-                },
-              },
-            },
-            {
-              Put: {
-                TableName: this.tableName,
-                Item: {
-                  PK: 'EVENT',
-                  SK: eventSk(now, eventId),
-                  entityType: 'EVENT',
-                  ...deliverEvent,
-                },
-              },
-            },
-          ],
-        }),
+    if (shelter.neededCount === 0) {
+      const suggestions = rankRerouteSuggestions(
+        allShelters,
+        shelter.id,
+        bundle.quantity,
       );
+      const reason = `${shelter.name} is now full (0 needed). Reroute ${bundle.title} (${bundle.quantity} ${bundle.itemType}) to another shelter.`;
 
-      const state = await this.getState();
-      const updatedBundle = state.bundles.find((b) => b.id === bundle.id) ?? {
-        ...bundle,
-        status: 'DELIVERED' as const,
-        version: bundle.version + 1,
-        targetShelterId: shelter.id,
-        deliveredAt: now,
-        deliveredToShelterId: shelter.id,
-      };
-      const updatedShelter = state.shelters.find((s) => s.id === shelter.id) ?? {
-        ...shelter,
-        neededCount: Math.max(0, shelter.neededCount - bundle.quantity),
-      };
+      await this.putEvent({
+        type: 'REROUTE_ABORT',
+        message: `Delivery paused for ${bundle.title} at ${shelter.name} (0 needed). ${suggestions.length} nearby option(s) suggested.`,
+        actor,
+        bundleId: bundle.id,
+        shelterId: shelter.id,
+        statusCode: 409,
+        timestamp: now,
+        metadata: {
+          shelterNeeded: 0,
+          bundleQty: bundle.quantity,
+          rerouteCount: suggestions.length,
+        },
+      });
 
       return {
-        ok: true,
-        bundle: updatedBundle,
-        shelter: updatedShelter,
-        state,
+        ok: false,
+        code: 'CONFLICT',
+        error: reason,
+        rerouteSuggestions: suggestions,
+        state: await this.getState(),
       };
-    } catch (error) {
-      if (error instanceof TransactionCanceledException) {
+    }
+
+    const previousShelterName =
+      bundle.targetShelterId && bundle.targetShelterId !== shelter.id
+        ? allShelters.find((s) => s.id === bundle.targetShelterId)?.name ?? 'previous shelter'
+        : null;
+    const reroutedNote = previousShelterName
+      ? ` (rerouted from ${previousShelterName})`
+      : '';
+
+    let expectedNeeded = shelter.neededCount;
+
+    for (let attempt = 0; attempt <= MAX_TX_RETRIES; attempt += 1) {
+      const txNow = Date.now();
+      const nextNeeded = Math.max(0, expectedNeeded - bundle.quantity);
+      const eventId = `evt-${txNow}-${randomUUID().slice(0, 8)}`;
+      const ttl = Math.floor(txNow / 1000) + EVENT_TTL_SECONDS;
+
+      const deliverEvent: DispatchEvent = {
+        id: eventId,
+        type: 'DELIVER',
+        message: `${actor} delivered ${bundle.title} (${bundle.quantity} ${bundle.itemType}) to ${shelter.name}${reroutedNote}. Remaining need: ${nextNeeded}.`,
+        actor,
+        bundleId: bundle.id,
+        shelterId: shelter.id,
+        statusCode: 200,
+        timestamp: txNow,
+        ttl,
+        metadata: {
+          version: bundle.version + 1,
+          deliveredQty: bundle.quantity,
+          remainingNeed: nextNeeded,
+        },
+      };
+
+      try {
+        await this.docClient.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Update: {
+                  TableName: this.tableName,
+                  Key: { PK: 'BUNDLE', SK: `BUNDLE#${bundle.id}` },
+                  UpdateExpression:
+                    'SET #status = :delivered, #version = #version + :one, targetShelterId = :shelterId, deliveredAt = :now, deliveredToShelterId = :shelterId',
+                  ConditionExpression:
+                    '#status = :claimed AND #version = :expectedVersion AND leaseExpiresAt > :now',
+                  ExpressionAttributeNames: {
+                    '#status': 'status',
+                    '#version': 'version',
+                  },
+                  ExpressionAttributeValues: {
+                    ':delivered': 'DELIVERED',
+                    ':claimed': 'CLAIMED',
+                    ':one': 1,
+                    ':expectedVersion': bundle.version,
+                    ':shelterId': shelter.id,
+                    ':now': txNow,
+                  },
+                },
+              },
+              {
+                Update: {
+                  TableName: this.tableName,
+                  Key: { PK: 'SHELTER', SK: `SHELTER#${shelter.id}` },
+                  UpdateExpression: 'SET neededCount = :nextNeeded',
+                  ConditionExpression:
+                    'attribute_exists(PK) AND neededCount = :expectedNeeded AND neededCount > :zero',
+                  ExpressionAttributeValues: {
+                    ':nextNeeded': nextNeeded,
+                    ':expectedNeeded': expectedNeeded,
+                    ':zero': 0,
+                  },
+                },
+              },
+              {
+                Put: {
+                  TableName: this.tableName,
+                  Item: {
+                    PK: 'EVENT',
+                    SK: eventSk(txNow, eventId),
+                    entityType: 'EVENT',
+                    ...deliverEvent,
+                  },
+                },
+              },
+            ],
+          }),
+        );
+
+        const state = await this.getState();
+        const updatedBundle = state.bundles.find((b) => b.id === bundle.id) ?? {
+          ...bundle,
+          status: 'DELIVERED' as const,
+          version: bundle.version + 1,
+          targetShelterId: shelter.id,
+          deliveredAt: txNow,
+          deliveredToShelterId: shelter.id,
+        };
+        const updatedShelter = state.shelters.find((s) => s.id === shelter.id) ?? {
+          ...shelter,
+          neededCount: nextNeeded,
+        };
+
+        return {
+          ok: true,
+          bundle: updatedBundle,
+          shelter: updatedShelter,
+          state,
+        };
+      } catch (error) {
+        if (!isAwsError(error, 'TransactionCanceledException')) {
+          throw error;
+        }
+
         const [freshBundle, freshShelter, freshShelters] = await Promise.all([
           this.getBundle(bundle.id),
           this.getShelter(shelter.id),
           this.queryPartition<Shelter>('SHELTER'),
         ]);
+        const checkNow = Date.now();
 
         const leaseExpired =
           freshBundle?.status === 'CLAIMED' &&
           freshBundle.leaseExpiresAt !== null &&
-          freshBundle.leaseExpiresAt <= now;
+          freshBundle.leaseExpiresAt <= checkNow;
 
         if (leaseExpired) {
-          const reason = `Lease expired for ${bundle.id}. Reclaim the bundle before confirming delivery.`;
+          const reason = `Pickup window expired for ${bundle.title}. Reclaim the pack before confirming delivery.`;
           await this.putEvent({
             type: 'CONFLICT',
-            message: `${actor} delivery aborted on ${bundle.id}: lease expired.`,
+            message: `${actor} could not deliver ${bundle.title}: pickup window expired.`,
             actor,
             bundleId: bundle.id,
             shelterId: shelter.id,
             statusCode: 409,
-            timestamp: now,
+            timestamp: checkNow,
           });
           return {
             ok: false,
@@ -468,68 +568,127 @@ export class DynamoStore implements Store {
           };
         }
 
-        const shelterNeeded = freshShelter?.neededCount ?? 0;
-        const suggestions = rankRerouteSuggestions(
-          freshShelters,
-          shelter.id,
-          bundle.quantity,
-        );
-        const reason =
-          shelterNeeded === 0
-            ? `Transaction aborted: ${shelter.name} just reached 0 unmet need. Reroute ${bundle.quantity} ${bundle.itemType} to another shelter.`
-            : shelterNeeded < bundle.quantity
-              ? `Transaction aborted: ${shelter.name} only needs ${shelterNeeded} units, which is less than bundle size ${bundle.quantity}.`
-              : `Transaction aborted on ${bundle.id}: concurrent state change detected. Please retry.`;
+        if (
+          !freshBundle ||
+          freshBundle.status !== 'CLAIMED' ||
+          freshBundle.version !== bundle.version
+        ) {
+          const reason =
+            freshBundle?.status === 'DELIVERED'
+              ? `${bundle.title} has already been delivered.`
+              : `${bundle.title} was updated by another volunteer. Please refresh and try again.`;
+          await this.putEvent({
+            type: 'CONFLICT',
+            message: `${actor} could not deliver ${bundle.title}: ${reason}`,
+            actor,
+            bundleId: bundle.id,
+            shelterId: shelter.id,
+            statusCode: 409,
+            timestamp: checkNow,
+          });
+          return {
+            ok: false,
+            code: 'CONFLICT',
+            error: reason,
+            rerouteSuggestions: [],
+            state: await this.getState(),
+          };
+        }
 
+        const freshNeeded = freshShelter?.neededCount ?? 0;
+        if (!freshShelter || freshNeeded === 0) {
+          const suggestions = rankRerouteSuggestions(
+            freshShelters,
+            shelter.id,
+            bundle.quantity,
+          );
+          const reason = `${shelter.name} is now full (0 needed). Reroute ${bundle.title} (${bundle.quantity} ${bundle.itemType}) to another shelter.`;
+
+          await this.putEvent({
+            type: 'REROUTE_ABORT',
+            message: `Delivery paused for ${bundle.title} at ${shelter.name} (0 needed). ${suggestions.length} nearby option(s) suggested.`,
+            actor,
+            bundleId: bundle.id,
+            shelterId: shelter.id,
+            statusCode: 409,
+            timestamp: checkNow,
+            metadata: {
+              shelterNeeded: 0,
+              bundleQty: bundle.quantity,
+              rerouteCount: suggestions.length,
+            },
+          });
+
+          return {
+            ok: false,
+            code: 'CONFLICT',
+            error: reason,
+            rerouteSuggestions: suggestions,
+            state: await this.getState(),
+          };
+        }
+
+        if (attempt < MAX_TX_RETRIES) {
+          expectedNeeded = freshNeeded;
+          continue;
+        }
+
+        const reason = `${bundle.title} could not be delivered right now because ${shelter.name} was updated simultaneously. Please retry.`;
         await this.putEvent({
-          type: 'REROUTE_ABORT',
-          message: `Delivery aborted for ${bundle.id} at ${shelter.name} (needed ${shelterNeeded}, bundle ${bundle.quantity}). ${suggestions.length} reroute option(s) ranked.`,
+          type: 'CONFLICT',
+          message: `${actor} delivery paused for ${bundle.title} at ${shelter.name}: concurrent update retry limit reached.`,
           actor,
           bundleId: bundle.id,
           shelterId: shelter.id,
           statusCode: 409,
-          timestamp: now,
-          metadata: {
-            shelterNeeded,
-            bundleQty: bundle.quantity,
-            rerouteCount: suggestions.length,
-          },
+          timestamp: checkNow,
         });
 
         return {
           ok: false,
           code: 'CONFLICT',
           error: reason,
-          rerouteSuggestions: suggestions,
+          rerouteSuggestions: rankRerouteSuggestions(
+            freshShelters,
+            shelter.id,
+            bundle.quantity,
+          ),
           state: await this.getState(),
         };
       }
-      throw error;
     }
+
+    return {
+      ok: false,
+      code: 'CONFLICT',
+      error: `${bundle.title} could not be delivered right now. Please retry.`,
+      rerouteSuggestions: [],
+      state: await this.getState(),
+    };
   }
 
   async updateShelterDemand(input: DemandUpdateInput): Promise<DemandUpdateResult> {
     const now = Date.now();
-    if (
-      typeof input.neededCount !== 'number' ||
-      !Number.isInteger(input.neededCount) ||
-      input.neededCount < 0 ||
-      input.neededCount > 500
-    ) {
-      return {
-        ok: false,
-        code: 'BAD_REQUEST',
-        error: 'neededCount must be an integer between 0 and 500.',
-        state: await this.getState(),
-      };
-    }
-
     const existing = await this.getShelter(input.shelterId);
     if (!existing) {
       return {
         ok: false,
         code: 'NOT_FOUND',
-        error: `Shelter ${input.shelterId} was not found.`,
+        error: 'The selected shelter was not found.',
+        state: await this.getState(),
+      };
+    }
+
+    if (
+      typeof input.neededCount !== 'number' ||
+      !Number.isInteger(input.neededCount) ||
+      input.neededCount < 0 ||
+      input.neededCount > existing.totalCapacity
+    ) {
+      return {
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: `neededCount must be an integer between 0 and ${existing.totalCapacity}.`,
         state: await this.getState(),
       };
     }
@@ -552,7 +711,7 @@ export class DynamoStore implements Store {
 
     await this.putEvent({
       type: 'DEMAND_UPDATE',
-      message: `${updated.name} demand updated from ${existing.neededCount} to ${updated.neededCount}${updated.neededCount === 0 ? ' (marked full)' : ''}.`,
+      message: `${updated.name} need updated from ${existing.neededCount} to ${updated.neededCount}${updated.neededCount === 0 ? ' (marked full)' : ''}.`,
       actor,
       shelterId: updated.id,
       statusCode: 200,
@@ -579,6 +738,7 @@ export class DynamoStore implements Store {
     const chunkSize = 25;
     for (let i = 0; i < requests.length; i += chunkSize) {
       let pending = requests.slice(i, i + chunkSize);
+      let attempt = 0;
       while (pending.length > 0) {
         const res = await this.docClient.send(
           new BatchWriteCommand({
@@ -589,6 +749,16 @@ export class DynamoStore implements Store {
         );
         const unprocessed = res.UnprocessedItems?.[this.tableName] ?? [];
         pending = unprocessed as typeof pending;
+        if (pending.length > 0) {
+          if (attempt >= MAX_BATCH_RETRIES) {
+            throw new Error(
+              `BatchWrite left ${pending.length} unprocessed item(s) after ${MAX_BATCH_RETRIES} retries.`,
+            );
+          }
+          const delayMs = 50 * 2 ** attempt;
+          attempt += 1;
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
       }
     }
   }
@@ -599,21 +769,27 @@ export class DynamoStore implements Store {
     const deleteRequests: Array<{ DeleteRequest: { Key: { PK: string; SK: string } } }> = [];
 
     for (const pk of partitions) {
-      const res = await this.docClient.send(
-        new QueryCommand({
-          TableName: this.tableName,
-          KeyConditionExpression: 'PK = :pk',
-          ExpressionAttributeValues: { ':pk': pk },
-          ProjectionExpression: 'PK, SK',
-        }),
-      );
-      for (const item of res.Items ?? []) {
-        if (typeof item.PK === 'string' && typeof item.SK === 'string') {
-          deleteRequests.push({
-            DeleteRequest: { Key: { PK: item.PK, SK: item.SK } },
-          });
+      let lastEvaluatedKey: Record<string, unknown> | undefined;
+      do {
+        const res = await this.docClient.send(
+          new QueryCommand({
+            TableName: this.tableName,
+            KeyConditionExpression: 'PK = :pk',
+            ExpressionAttributeValues: { ':pk': pk },
+            ProjectionExpression: 'PK, SK',
+            ConsistentRead: true,
+            ExclusiveStartKey: lastEvaluatedKey,
+          }),
+        );
+        for (const item of res.Items ?? []) {
+          if (typeof item.PK === 'string' && typeof item.SK === 'string') {
+            deleteRequests.push({
+              DeleteRequest: { Key: { PK: item.PK, SK: item.SK } },
+            });
+          }
         }
-      }
+        lastEvaluatedKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+      } while (lastEvaluatedKey !== undefined);
     }
 
     if (deleteRequests.length > 0) {

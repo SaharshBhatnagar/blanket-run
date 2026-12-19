@@ -84,7 +84,7 @@ export class MemoryStore implements Store {
       return {
         ok: false,
         code: 'NOT_FOUND',
-        error: `Bundle ${input.bundleId} was not found.`,
+        error: 'The requested relief pack was not found.',
         state: this.snapshot(now),
       };
     }
@@ -103,7 +103,7 @@ export class MemoryStore implements Store {
       return {
         ok: false,
         code: 'NOT_FOUND',
-        error: `Target shelter ${input.targetShelterId} was not found.`,
+        error: 'The selected shelter was not found.',
         state: this.snapshot(now),
       };
     }
@@ -123,19 +123,19 @@ export class MemoryStore implements Store {
     if (!isClaimableStatus || !versionMatches) {
       let reason: string;
       if (bundle.status === 'DELIVERED') {
-        reason = `Bundle ${bundle.id} has already been delivered to ${bundle.deliveredToShelterId}.`;
-      } else if (!versionMatches) {
-        reason = `Optimistic lock conflict on ${bundle.id}: expected version v${input.expectedVersion}, current is v${bundle.version}.`;
+        const deliveredShelter = bundle.deliveredToShelterId
+          ? this.shelters.get(bundle.deliveredToShelterId)?.name
+          : undefined;
+        reason = `${bundle.title} has already been delivered${deliveredShelter ? ` to ${deliveredShelter}` : ''}.`;
+      } else if (bundle.status === 'CLAIMED' && !isLeaseExpired) {
+        reason = `${bundle.title} is already claimed by ${bundle.claimedBy ?? 'another volunteer'}.`;
       } else {
-        const remainingSec = bundle.leaseExpiresAt
-          ? Math.max(0, Math.ceil((bundle.leaseExpiresAt - now) / 1000))
-          : 0;
-        reason = `Bundle ${bundle.id} is actively claimed by ${bundle.claimedBy} (${remainingSec}s remaining on lease).`;
+        reason = `${bundle.title} was just updated by another volunteer. Please refresh and try again.`;
       }
 
       this.recordEvent({
         type: 'CONFLICT',
-        message: `${volunteerName} rejected on ${bundle.id}: ${reason}`,
+        message: `${volunteerName} could not claim ${bundle.title}: ${reason}`,
         actor: volunteerName,
         bundleId: bundle.id,
         shelterId: input.targetShelterId,
@@ -171,8 +171,8 @@ export class MemoryStore implements Store {
     this.recordEvent({
       type: isLeaseExpired ? 'RECLAIM' : 'CLAIM',
       message: isLeaseExpired
-        ? `${volunteerName} reclaimed expired lease on ${updated.id} (from ${previousClaimant ?? 'unknown'}) targeting ${shelter.name} [v${updated.version}].`
-        : `${volunteerName} claimed ${updated.id} (${updated.quantity} ${updated.itemType}) for ${shelter.name} [v${updated.version}].`,
+        ? `${volunteerName} reclaimed expired pickup for ${updated.title} (from ${previousClaimant ?? 'previous volunteer'}) heading to ${shelter.name}.`
+        : `${volunteerName} claimed ${updated.title} (${updated.quantity} ${updated.itemType}) for ${shelter.name}.`,
       actor: volunteerName,
       bundleId: updated.id,
       shelterId: shelter.id,
@@ -202,7 +202,7 @@ export class MemoryStore implements Store {
       return {
         ok: false,
         code: 'NOT_FOUND',
-        error: `Bundle ${input.bundleId} was not found.`,
+        error: 'The requested relief pack was not found.',
         rerouteSuggestions: [],
         state: this.snapshot(now),
       };
@@ -213,7 +213,7 @@ export class MemoryStore implements Store {
       return {
         ok: false,
         code: 'NOT_FOUND',
-        error: `Target shelter ${input.targetShelterId} was not found.`,
+        error: 'The selected shelter was not found.',
         rerouteSuggestions: rankRerouteSuggestions(
           Array.from(this.shelters.values()),
           input.targetShelterId,
@@ -226,8 +226,8 @@ export class MemoryStore implements Store {
     if (bundle.status !== 'CLAIMED') {
       const reason =
         bundle.status === 'DELIVERED'
-          ? `Bundle ${bundle.id} was already delivered.`
-          : `Bundle ${bundle.id} is OPEN and must be claimed before delivery.`;
+          ? `${bundle.title} has already been delivered.`
+          : `${bundle.title} must be claimed before delivery.`;
       return {
         ok: false,
         code: 'CONFLICT',
@@ -237,12 +237,14 @@ export class MemoryStore implements Store {
       };
     }
 
+    const actor = volunteerName || bundle.claimedBy || 'Volunteer';
+
     if (bundle.leaseExpiresAt !== null && bundle.leaseExpiresAt <= now) {
-      const reason = `Lease expired for ${bundle.id}. Reclaim the bundle before confirming delivery.`;
+      const reason = `Pickup window expired for ${bundle.title}. Reclaim the pack before confirming delivery.`;
       this.recordEvent({
         type: 'CONFLICT',
-        message: `${volunteerName || 'Volunteer'} delivery aborted on ${bundle.id}: lease expired.`,
-        actor: volunteerName || 'Volunteer',
+        message: `${actor} could not deliver ${bundle.title}: pickup window expired.`,
+        actor,
         bundleId: bundle.id,
         shelterId: shelter.id,
         statusCode: 409,
@@ -257,21 +259,18 @@ export class MemoryStore implements Store {
       };
     }
 
-    if (shelter.neededCount < bundle.quantity) {
+    if (shelter.neededCount === 0) {
       const suggestions = rankRerouteSuggestions(
         Array.from(this.shelters.values()),
         shelter.id,
         bundle.quantity,
       );
-      const reason =
-        shelter.neededCount === 0
-          ? `Transaction aborted: ${shelter.name} just reached 0 unmet need. Reroute ${bundle.quantity} ${bundle.itemType} to another shelter.`
-          : `Transaction aborted: ${shelter.name} only needs ${shelter.neededCount} units, which is less than bundle size ${bundle.quantity}.`;
+      const reason = `${shelter.name} is now full (0 needed). Reroute ${bundle.title} (${bundle.quantity} ${bundle.itemType}) to another shelter.`;
 
       this.recordEvent({
         type: 'REROUTE_ABORT',
-        message: `Delivery aborted for ${bundle.id} at ${shelter.name} (needed ${shelter.neededCount}, bundle ${bundle.quantity}). ${suggestions.length} reroute option(s) ranked.`,
-        actor: volunteerName || bundle.claimedBy || 'Volunteer',
+        message: `Delivery paused for ${bundle.title} at ${shelter.name} (0 needed). ${suggestions.length} nearby option(s) suggested.`,
+        actor,
         bundleId: bundle.id,
         shelterId: shelter.id,
         statusCode: 409,
@@ -292,6 +291,7 @@ export class MemoryStore implements Store {
       };
     }
 
+    const nextNeeded = Math.max(0, shelter.neededCount - bundle.quantity);
     const updatedBundle: Bundle = {
       ...bundle,
       status: 'DELIVERED',
@@ -302,21 +302,24 @@ export class MemoryStore implements Store {
     };
     const updatedShelter: Shelter = {
       ...shelter,
-      neededCount: shelter.neededCount - bundle.quantity,
+      neededCount: nextNeeded,
     };
+
+    const previousShelterName =
+      bundle.targetShelterId && bundle.targetShelterId !== shelter.id
+        ? this.shelters.get(bundle.targetShelterId)?.name ?? 'previous shelter'
+        : null;
+    const reroutedNote = previousShelterName
+      ? ` (rerouted from ${previousShelterName})`
+      : '';
 
     this.bundles.set(updatedBundle.id, updatedBundle);
     this.shelters.set(updatedShelter.id, updatedShelter);
 
-    const reroutedNote =
-      bundle.targetShelterId && bundle.targetShelterId !== shelter.id
-        ? ` (rerouted from ${bundle.targetShelterId})`
-        : '';
-
     this.recordEvent({
       type: 'DELIVER',
-      message: `${volunteerName || updatedBundle.claimedBy || 'Volunteer'} delivered ${updatedBundle.id} (${updatedBundle.quantity} ${updatedBundle.itemType}) to ${updatedShelter.name}${reroutedNote}. Remaining need: ${updatedShelter.neededCount}.`,
-      actor: volunteerName || updatedBundle.claimedBy || 'Volunteer',
+      message: `${actor} delivered ${updatedBundle.title} (${updatedBundle.quantity} ${updatedBundle.itemType}) to ${updatedShelter.name}${reroutedNote}. Remaining need: ${updatedShelter.neededCount}.`,
+      actor,
       bundleId: updatedBundle.id,
       shelterId: updatedShelter.id,
       statusCode: 200,
@@ -343,7 +346,7 @@ export class MemoryStore implements Store {
       return {
         ok: false,
         code: 'NOT_FOUND',
-        error: `Shelter ${input.shelterId} was not found.`,
+        error: 'The selected shelter was not found.',
         state: this.snapshot(now),
       };
     }
@@ -352,12 +355,12 @@ export class MemoryStore implements Store {
       typeof input.neededCount !== 'number' ||
       !Number.isInteger(input.neededCount) ||
       input.neededCount < 0 ||
-      input.neededCount > 500
+      input.neededCount > shelter.totalCapacity
     ) {
       return {
         ok: false,
         code: 'BAD_REQUEST',
-        error: 'neededCount must be an integer between 0 and 500.',
+        error: `neededCount must be an integer between 0 and ${shelter.totalCapacity}.`,
         state: this.snapshot(now),
       };
     }
@@ -372,7 +375,7 @@ export class MemoryStore implements Store {
     const actor = input.actor?.trim() || 'Field Coordinator';
     this.recordEvent({
       type: 'DEMAND_UPDATE',
-      message: `${updated.name} demand updated from ${previous} to ${updated.neededCount}${updated.neededCount === 0 ? ' (marked full)' : ''}.`,
+      message: `${updated.name} need updated from ${previous} to ${updated.neededCount}${updated.neededCount === 0 ? ' (marked full)' : ''}.`,
       actor,
       shelterId: updated.id,
       statusCode: 200,
