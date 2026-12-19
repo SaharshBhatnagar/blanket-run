@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import {
   DEFAULT_LEASE_MINUTES,
   EVENT_TTL_SECONDS,
@@ -16,6 +16,8 @@ import type {
   DemandUpdateInput,
   DemandUpdateResult,
   DispatchEvent,
+  GenerateOtpInput,
+  GenerateOtpResult,
   Hub,
   RerouteInput,
   RerouteResult,
@@ -167,6 +169,8 @@ export class MemoryStore implements Store {
       targetShelterId: input.targetShelterId,
       claimedAt: now,
       leaseExpiresAt: now + Math.round(leaseMinutes * 60_000),
+      handoverOtp: null,
+      otpGeneratedAt: null,
     };
     this.bundles.set(updated.id, updated);
 
@@ -294,6 +298,38 @@ export class MemoryStore implements Store {
     }
 
     const nextNeeded = Math.max(0, shelter.neededCount - bundle.quantity);
+    const providedOtp = (input.otp ?? '').trim();
+
+    if (!bundle.handoverOtp) {
+      return {
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: `Ask ${shelter.name} desk to generate a 4-digit handover code first.`,
+        rerouteSuggestions: [],
+        state: this.snapshot(now),
+      };
+    }
+
+    if (!/^\d{4}$/.test(providedOtp)) {
+      return {
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: `Enter the 4-digit handover code from ${shelter.name} desk.`,
+        rerouteSuggestions: [],
+        state: this.snapshot(now),
+      };
+    }
+
+    if (providedOtp !== bundle.handoverOtp) {
+      return {
+        ok: false,
+        code: 'FORBIDDEN',
+        error: `Invalid handover code. Check the 4-digit code with ${shelter.name} desk.`,
+        rerouteSuggestions: [],
+        state: this.snapshot(now),
+      };
+    }
+
     const updatedBundle: Bundle = {
       ...bundle,
       status: 'DELIVERED',
@@ -301,6 +337,8 @@ export class MemoryStore implements Store {
       targetShelterId: shelter.id,
       deliveredAt: now,
       deliveredToShelterId: shelter.id,
+      handoverOtp: null,
+      otpGeneratedAt: null,
     };
     const updatedShelter: Shelter = {
       ...shelter,
@@ -337,6 +375,99 @@ export class MemoryStore implements Store {
       ok: true,
       bundle: { ...updatedBundle },
       shelter: { ...updatedShelter },
+      state: this.snapshot(now),
+    };
+  }
+
+  async generateDeliveryOtp(input: GenerateOtpInput): Promise<GenerateOtpResult> {
+    const now = Date.now();
+    const bundleId = input.bundleId.trim();
+
+    if (!bundleId) {
+      return {
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: 'bundleId is required and must be a non-empty string.',
+        state: this.snapshot(now),
+      };
+    }
+
+    const bundle = this.bundles.get(bundleId);
+    if (!bundle) {
+      return {
+        ok: false,
+        code: 'NOT_FOUND',
+        error: 'The requested relief pack was not found.',
+        state: this.snapshot(now),
+      };
+    }
+
+    if (bundle.status !== 'CLAIMED') {
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        error:
+          bundle.status === 'DELIVERED'
+            ? `${bundle.title} has already been delivered.`
+            : `${bundle.title} must be claimed before generating a handover code.`,
+        state: this.snapshot(now),
+      };
+    }
+
+    if (bundle.leaseExpiresAt !== null && bundle.leaseExpiresAt <= now) {
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        error: `Pickup window expired for ${bundle.title}. Reclaim the pack before generating a handover code.`,
+        state: this.snapshot(now),
+      };
+    }
+
+    const targetShelter = bundle.targetShelterId
+      ? this.shelters.get(bundle.targetShelterId)
+      : undefined;
+
+    if (!targetShelter) {
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        error: `No active target shelter assigned for ${bundle.title}. Reroute before generating a handover code.`,
+        state: this.snapshot(now),
+      };
+    }
+
+    if (targetShelter.neededCount <= 0) {
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        error: `${targetShelter.name} is full (0 needed). Reroute ${bundle.title} before generating a handover code.`,
+        state: this.snapshot(now),
+      };
+    }
+
+    const otp = String(randomInt(1000, 10000));
+    const updated: Bundle = {
+      ...bundle,
+      handoverOtp: otp,
+      otpGeneratedAt: now,
+    };
+    this.bundles.set(updated.id, updated);
+
+    const actor = input.actor?.trim() || `${targetShelter.name} Desk`;
+    this.recordEvent({
+      type: 'OTP_GENERATED',
+      message: `${actor} generated a handover code for ${bundle.title} at ${targetShelter.name}.`,
+      actor,
+      bundleId: bundle.id,
+      shelterId: targetShelter.id,
+      statusCode: 200,
+      timestamp: now,
+    });
+
+    return {
+      ok: true,
+      bundle: { ...updated },
+      otp,
       state: this.snapshot(now),
     };
   }
@@ -501,6 +632,8 @@ export class MemoryStore implements Store {
       version: bundle.version + 1,
       targetShelterId: targetShelter.id,
       leaseExpiresAt,
+      handoverOtp: null,
+      otpGeneratedAt: null,
     };
     this.bundles.set(updated.id, updated);
 

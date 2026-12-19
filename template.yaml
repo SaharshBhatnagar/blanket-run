@@ -95,6 +95,12 @@ Resources:
             ApiId: !Ref BlanketRunApi
             Path: /api/bundles/{id}/reroute
             Method: POST
+        GenerateOtp:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Path: /api/bundles/{id}/otp
+            Method: POST
         UpdateShelterDemand:
           Type: HttpApi
           Properties:

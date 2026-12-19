@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import {
   ConditionalCheckFailedException,
   DynamoDBClient,
@@ -30,6 +30,8 @@ import type {
   DemandUpdateInput,
   DemandUpdateResult,
   DispatchEvent,
+  GenerateOtpInput,
+  GenerateOtpResult,
   Hub,
   RerouteInput,
   RerouteResult,
@@ -230,7 +232,7 @@ export class DynamoStore implements Store {
           TableName: this.tableName,
           Key: { PK: 'BUNDLE', SK: `BUNDLE#${input.bundleId}` },
           UpdateExpression:
-            'SET #status = :claimed, #version = #version + :one, claimedBy = :volunteer, targetShelterId = :shelterId, claimedAt = :now, leaseExpiresAt = :leaseExpiresAt',
+            'SET #status = :claimed, #version = #version + :one, claimedBy = :volunteer, targetShelterId = :shelterId, claimedAt = :now, leaseExpiresAt = :leaseExpiresAt, handoverOtp = :nullVal, otpGeneratedAt = :nullVal',
           ConditionExpression:
             'attribute_exists(PK) AND (#status = :open OR (#status = :claimed AND leaseExpiresAt <= :now)) AND #version = :expectedVersion',
           ExpressionAttributeNames: {
@@ -246,6 +248,7 @@ export class DynamoStore implements Store {
             ':now': now,
             ':leaseExpiresAt': leaseExpiresAt,
             ':expectedVersion': input.expectedVersion,
+            ':nullVal': null,
           },
           ReturnValues: 'ALL_NEW',
         }),
@@ -425,6 +428,37 @@ export class DynamoStore implements Store {
       };
     }
 
+    if (!bundle.handoverOtp) {
+      return {
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: `Ask ${shelter.name} desk to generate a 4-digit handover code first.`,
+        rerouteSuggestions: [],
+        state: await this.getState(),
+      };
+    }
+
+    const providedOtp = (input.otp ?? '').trim();
+    if (!/^\d{4}$/.test(providedOtp)) {
+      return {
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: `Enter the 4-digit handover code from ${shelter.name} desk.`,
+        rerouteSuggestions: [],
+        state: await this.getState(),
+      };
+    }
+
+    if (providedOtp !== bundle.handoverOtp) {
+      return {
+        ok: false,
+        code: 'FORBIDDEN',
+        error: `Invalid handover code. Check the 4-digit code with ${shelter.name} desk.`,
+        rerouteSuggestions: [],
+        state: await this.getState(),
+      };
+    }
+
     const previousShelterName =
       bundle.targetShelterId && bundle.targetShelterId !== shelter.id
         ? allShelters.find((s) => s.id === bundle.targetShelterId)?.name ?? 'previous shelter'
@@ -467,9 +501,9 @@ export class DynamoStore implements Store {
                   TableName: this.tableName,
                   Key: { PK: 'BUNDLE', SK: `BUNDLE#${bundle.id}` },
                   UpdateExpression:
-                    'SET #status = :delivered, #version = #version + :one, targetShelterId = :shelterId, deliveredAt = :now, deliveredToShelterId = :shelterId',
+                    'SET #status = :delivered, #version = #version + :one, targetShelterId = :shelterId, deliveredAt = :now, deliveredToShelterId = :shelterId, handoverOtp = :nullVal, otpGeneratedAt = :nullVal',
                   ConditionExpression:
-                    '#status = :claimed AND #version = :expectedVersion AND leaseExpiresAt > :now',
+                    '#status = :claimed AND #version = :expectedVersion AND leaseExpiresAt > :now AND handoverOtp = :expectedOtp',
                   ExpressionAttributeNames: {
                     '#status': 'status',
                     '#version': 'version',
@@ -481,6 +515,8 @@ export class DynamoStore implements Store {
                     ':expectedVersion': bundle.version,
                     ':shelterId': shelter.id,
                     ':now': txNow,
+                    ':expectedOtp': providedOtp,
+                    ':nullVal': null,
                   },
                 },
               },
@@ -521,6 +557,8 @@ export class DynamoStore implements Store {
           targetShelterId: shelter.id,
           deliveredAt: txNow,
           deliveredToShelterId: shelter.id,
+          handoverOtp: null,
+          otpGeneratedAt: null,
         };
         const updatedShelter = state.shelters.find((s) => s.id === shelter.id) ?? {
           ...shelter,
@@ -597,6 +635,16 @@ export class DynamoStore implements Store {
           };
         }
 
+        if (freshBundle.handoverOtp !== providedOtp) {
+          return {
+            ok: false,
+            code: 'FORBIDDEN',
+            error: `Handover code changed. Check the latest 4-digit code with ${shelter.name} desk.`,
+            rerouteSuggestions: [],
+            state: await this.getState(),
+          };
+        }
+
         const freshNeeded = freshShelter?.neededCount ?? 0;
         if (!freshShelter || freshNeeded === 0) {
           const suggestions = rankRerouteSuggestions(
@@ -667,6 +715,133 @@ export class DynamoStore implements Store {
       rerouteSuggestions: [],
       state: await this.getState(),
     };
+  }
+
+  async generateDeliveryOtp(input: GenerateOtpInput): Promise<GenerateOtpResult> {
+    const now = Date.now();
+    const bundleId = input.bundleId.trim();
+
+    if (!bundleId) {
+      return {
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: 'bundleId is required and must be a non-empty string.',
+        state: await this.getState(),
+      };
+    }
+
+    const bundle = await this.getBundle(bundleId);
+    if (!bundle) {
+      return {
+        ok: false,
+        code: 'NOT_FOUND',
+        error: 'The requested relief pack was not found.',
+        state: await this.getState(),
+      };
+    }
+
+    if (bundle.status !== 'CLAIMED') {
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        error:
+          bundle.status === 'DELIVERED'
+            ? `${bundle.title} has already been delivered.`
+            : `${bundle.title} must be claimed before generating a handover code.`,
+        state: await this.getState(),
+      };
+    }
+
+    if (bundle.leaseExpiresAt !== null && bundle.leaseExpiresAt <= now) {
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        error: `Pickup window expired for ${bundle.title}. Reclaim the pack before generating a handover code.`,
+        state: await this.getState(),
+      };
+    }
+
+    if (!bundle.targetShelterId) {
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        error: `No active target shelter assigned for ${bundle.title}. Reroute before generating a handover code.`,
+        state: await this.getState(),
+      };
+    }
+
+    const targetShelter = await this.getShelter(bundle.targetShelterId);
+    if (!targetShelter) {
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        error: `No active target shelter assigned for ${bundle.title}. Reroute before generating a handover code.`,
+        state: await this.getState(),
+      };
+    }
+
+    if (targetShelter.neededCount <= 0) {
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        error: `${targetShelter.name} is full (0 needed). Reroute ${bundle.title} before generating a handover code.`,
+        state: await this.getState(),
+      };
+    }
+
+    const otp = String(randomInt(1000, 10000));
+
+    try {
+      const updateRes = await this.docClient.send(
+        new UpdateCommand({
+          TableName: this.tableName,
+          Key: { PK: 'BUNDLE', SK: `BUNDLE#${bundle.id}` },
+          UpdateExpression: 'SET handoverOtp = :otp, otpGeneratedAt = :now',
+          ConditionExpression:
+            'attribute_exists(PK) AND #status = :claimed AND leaseExpiresAt > :now AND targetShelterId = :shelterId',
+          ExpressionAttributeNames: {
+            '#status': 'status',
+          },
+          ExpressionAttributeValues: {
+            ':otp': otp,
+            ':now': now,
+            ':claimed': 'CLAIMED',
+            ':shelterId': targetShelter.id,
+          },
+          ReturnValues: 'ALL_NEW',
+        }),
+      );
+
+      const updated = stripMeta<Bundle>(updateRes.Attributes ?? {});
+      const actor = input.actor?.trim() || `${targetShelter.name} Desk`;
+
+      await this.putEvent({
+        type: 'OTP_GENERATED',
+        message: `${actor} generated a handover code for ${bundle.title} at ${targetShelter.name}.`,
+        actor,
+        bundleId: bundle.id,
+        shelterId: targetShelter.id,
+        statusCode: 200,
+        timestamp: now,
+      });
+
+      return {
+        ok: true,
+        bundle: updated,
+        otp,
+        state: await this.getState(),
+      };
+    } catch (error) {
+      if (isAwsError(error, 'ConditionalCheckFailedException')) {
+        return {
+          ok: false,
+          code: 'CONFLICT',
+          error: `${bundle.title} changed before the handover code could be issued. Please refresh and try again.`,
+          state: await this.getState(),
+        };
+      }
+      throw error;
+    }
   }
 
   async rerouteBundle(input: RerouteInput): Promise<RerouteResult> {
@@ -866,7 +1041,7 @@ export class DynamoStore implements Store {
                 TableName: this.tableName,
                 Key: { PK: 'BUNDLE', SK: `BUNDLE#${bundle.id}` },
                 UpdateExpression:
-                  'SET #version = #version + :one, targetShelterId = :shelterId, leaseExpiresAt = :leaseExpiresAt',
+                  'SET #version = #version + :one, targetShelterId = :shelterId, leaseExpiresAt = :leaseExpiresAt, handoverOtp = :nullVal, otpGeneratedAt = :nullVal',
                 ConditionExpression:
                   'attribute_exists(PK) AND #status = :claimed AND #version = :expectedVersion AND leaseExpiresAt > :now',
                 ExpressionAttributeNames: {
@@ -880,6 +1055,7 @@ export class DynamoStore implements Store {
                   ':leaseExpiresAt': leaseExpiresAt,
                   ':expectedVersion': input.expectedVersion,
                   ':now': now,
+                  ':nullVal': null,
                 },
               },
             },
@@ -904,6 +1080,8 @@ export class DynamoStore implements Store {
         version: bundle.version + 1,
         targetShelterId: targetShelter.id,
         leaseExpiresAt,
+        handoverOtp: null,
+        otpGeneratedAt: null,
       };
       const updatedShelter =
         state.shelters.find((s) => s.id === targetShelter.id) ?? targetShelter;

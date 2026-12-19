@@ -8,6 +8,8 @@ import type {
   DemandUpdateInput,
   DemandUpdateResult,
   DispatchEvent,
+  GenerateOtpInput,
+  GenerateOtpResult,
   Hub,
   RerouteInput,
   RerouteResult,
@@ -23,6 +25,7 @@ export interface Store {
   getState(): Promise<SystemState>;
   claimBundle(input: ClaimInput): Promise<ClaimResult>;
   deliverBundle(input: DeliverInput): Promise<DeliverResult>;
+  generateDeliveryOtp(input: GenerateOtpInput): Promise<GenerateOtpResult>;
   rerouteBundle(input: RerouteInput): Promise<RerouteResult>;
   updateShelterDemand(input: DemandUpdateInput): Promise<DemandUpdateResult>;
   resetDemo(): Promise<SystemState>;

@@ -21,6 +21,13 @@ interface DeliverApiResponse {
   state: SystemState;
 }
 
+interface OtpApiResponse {
+  bundle?: Bundle;
+  otp?: string;
+  error?: string;
+  state: SystemState;
+}
+
 describe('BlanketRun atomic concurrency & reroute invariants', () => {
   const store = new MemoryStore();
   const server = createLocalServer(store);
@@ -48,6 +55,21 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
     assert.ok(Number(res.headers.get('x-latency-ms')) > 0);
     const data = (await res.json()) as { state: SystemState };
     return data.state;
+  }
+
+  async function generateOtp(bundleId: string, actor = 'Shelter Desk'): Promise<OtpApiResponse> {
+    const res = await fetch(`${baseUrl}/api/bundles/${bundleId}/otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ actor }),
+    });
+    assert.equal(res.status, 200);
+    assert.ok(res.headers.get('x-request-id'));
+    assert.equal(res.headers.get('x-store-mode'), 'memory');
+    assert.ok(res.headers.get('x-latency-ms'));
+    const data = (await res.json()) as OtpApiResponse;
+    assert.ok(data.otp && /^\d{4}$/.test(data.otp));
+    return data;
   }
 
   it('allows exactly 1x 200 OK and 9x 409 Conflict across 10 simultaneous claims', async () => {
@@ -232,6 +254,11 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
     assert.ok(!rerouteEvent.message.includes(primaryShelter.id));
     assert.ok(!rerouteEvent.message.includes(bestAlternate.shelterId));
 
+    const altOtp = await generateOtp(targetBundle.id, `${bestAlternate.name} Desk`);
+    const otpEvent = altOtp.state.events.find((e) => e.type === 'OTP_GENERATED');
+    assert.ok(otpEvent);
+    assert.ok(!otpEvent.message.includes(altOtp.otp!));
+
     const rerouteDeliverRes = await fetch(
       `${baseUrl}/api/bundles/${targetBundle.id}/deliver`,
       {
@@ -240,6 +267,7 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
         body: JSON.stringify({
           volunteerName: 'Aarav',
           targetShelterId: bestAlternate.shelterId,
+          otp: altOtp.otp,
         }),
       },
     );
@@ -247,6 +275,8 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
     const rerouteBody = (await rerouteDeliverRes.json()) as DeliverApiResponse;
     assert.equal(rerouteBody.bundle?.status, 'DELIVERED');
     assert.equal(rerouteBody.bundle?.deliveredToShelterId, bestAlternate.shelterId);
+    assert.equal(rerouteBody.bundle?.handoverOtp, null);
+    assert.equal(rerouteBody.bundle?.otpGeneratedAt, null);
 
     const updatedAlternate = rerouteBody.state.shelters.find(
       (s) => s.id === bestAlternate.shelterId,
@@ -336,12 +366,15 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
     });
     assert.equal(demandRes.status, 200);
 
+    const otpData = await generateOtp(targetBundle.id, `${targetShelter.name} Desk`);
+
     const deliverRes = await fetch(`${baseUrl}/api/bundles/${targetBundle.id}/deliver`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         volunteerName: 'Meera',
         targetShelterId: targetShelter.id,
+        otp: otpData.otp,
       }),
     });
     assert.equal(deliverRes.status, 200);
@@ -349,9 +382,111 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
     const body = (await deliverRes.json()) as DeliverApiResponse;
     assert.equal(body.bundle?.status, 'DELIVERED');
     assert.equal(body.bundle?.deliveredToShelterId, targetShelter.id);
+    assert.equal(body.bundle?.handoverOtp, null);
+    assert.equal(body.bundle?.otpGeneratedAt, null);
 
     const updatedShelter = body.state.shelters.find((s) => s.id === targetShelter.id);
     assert.equal(updatedShelter?.neededCount, 0);
+  });
+
+  it('enforces per-delivery 4-digit handover OTP and clears it on reroute', async () => {
+    const initial = await resetSeed();
+    const targetBundle = initial.bundles[0];
+    const shelterA = initial.shelters[0];
+    const shelterB = initial.shelters[1];
+    assert.ok(targetBundle && shelterA && shelterB);
+
+    const claimRes = await fetch(`${baseUrl}/api/bundles/${targetBundle.id}/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        volunteerName: 'Vikram',
+        targetShelterId: shelterA.id,
+        expectedVersion: targetBundle.version,
+      }),
+    });
+    assert.equal(claimRes.status, 200);
+    const claimed = (await claimRes.json()) as ClaimApiResponse;
+    assert.ok(claimed.bundle);
+
+    const noOtpDeliver = await fetch(`${baseUrl}/api/bundles/${targetBundle.id}/deliver`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        volunteerName: 'Vikram',
+        targetShelterId: shelterA.id,
+      }),
+    });
+    assert.equal(noOtpDeliver.status, 400);
+    const noOtpBody = (await noOtpDeliver.json()) as DeliverApiResponse;
+    assert.equal(noOtpBody.bundle, undefined);
+    const stillClaimed1 = noOtpBody.state.bundles.find((b) => b.id === targetBundle.id);
+    assert.equal(stillClaimed1?.status, 'CLAIMED');
+    const shelterAAfter400 = noOtpBody.state.shelters.find((s) => s.id === shelterA.id);
+    assert.equal(shelterAAfter400?.neededCount, shelterA.neededCount);
+
+    const firstOtp = await generateOtp(targetBundle.id, `${shelterA.name} Desk`);
+    const generatedEvent = firstOtp.state.events.find((e) => e.type === 'OTP_GENERATED');
+    assert.ok(generatedEvent);
+    assert.ok(!generatedEvent.message.includes(firstOtp.otp!));
+
+    const wrongOtp = firstOtp.otp === '0000' ? '1111' : firstOtp.otp === '9999' ? '1234' : '9999';
+    const wrongOtpDeliver = await fetch(`${baseUrl}/api/bundles/${targetBundle.id}/deliver`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        volunteerName: 'Vikram',
+        targetShelterId: shelterA.id,
+        otp: wrongOtp,
+      }),
+    });
+    assert.equal(wrongOtpDeliver.status, 403);
+    const wrongBody = (await wrongOtpDeliver.json()) as DeliverApiResponse;
+    const stillClaimed2 = wrongBody.state.bundles.find((b) => b.id === targetBundle.id);
+    assert.equal(stillClaimed2?.status, 'CLAIMED');
+    const shelterAAfter403 = wrongBody.state.shelters.find((s) => s.id === shelterA.id);
+    assert.equal(shelterAAfter403?.neededCount, shelterA.neededCount);
+
+    const rerouteRes = await fetch(`${baseUrl}/api/bundles/${targetBundle.id}/reroute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        volunteerName: 'Vikram',
+        targetShelterId: shelterB.id,
+        expectedVersion: claimed.bundle.version,
+      }),
+    });
+    assert.equal(rerouteRes.status, 200);
+    const rerouted = (await rerouteRes.json()) as DeliverApiResponse;
+    assert.equal(rerouted.bundle?.handoverOtp, null);
+    assert.equal(rerouted.bundle?.otpGeneratedAt, null);
+
+    const staleOtpDeliver = await fetch(`${baseUrl}/api/bundles/${targetBundle.id}/deliver`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        volunteerName: 'Vikram',
+        targetShelterId: shelterB.id,
+        otp: firstOtp.otp,
+      }),
+    });
+    assert.equal(staleOtpDeliver.status, 400);
+
+    const freshOtp = await generateOtp(targetBundle.id, `${shelterB.name} Desk`);
+    const finalDeliver = await fetch(`${baseUrl}/api/bundles/${targetBundle.id}/deliver`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        volunteerName: 'Vikram',
+        targetShelterId: shelterB.id,
+        otp: freshOtp.otp,
+      }),
+    });
+    assert.equal(finalDeliver.status, 200);
+    const finalBody = (await finalDeliver.json()) as DeliverApiResponse;
+    assert.equal(finalBody.bundle?.status, 'DELIVERED');
+    assert.equal(finalBody.bundle?.handoverOtp, null);
+    assert.equal(finalBody.bundle?.otpGeneratedAt, null);
   });
 
   it('rejects shelter demand updates above totalCapacity with 400 Bad Request', async () => {
@@ -389,6 +524,11 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
     const getConsistentFlags: boolean[] = [];
     const queryStartKeys: Array<Record<string, unknown> | undefined> = [];
     const seenExpectedNeeded: number[] = [];
+    const capturedDeliverBundleUpdates: Array<{
+      ConditionExpression: string;
+      UpdateExpression: string;
+      ExpressionAttributeValues: Record<string, unknown>;
+    }> = [];
     let txCalls = 0;
     let batchCalls = 0;
     let shelterReadCount = 0;
@@ -412,6 +552,8 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
       leaseExpiresAt: now + 60_000,
       deliveredAt: null,
       deliveredToShelterId: null,
+      handoverOtp: '4821',
+      otpGeneratedAt: now - 1_000,
     };
 
     const shelterItem = {
@@ -472,7 +614,20 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
 
         if (name === 'TransactWriteCommand') {
           txCalls += 1;
-          const items = input.TransactItems as Array<{ Update?: { ExpressionAttributeValues?: Record<string, unknown> } }>;
+          const items = input.TransactItems as Array<{
+            Update?: {
+              ConditionExpression?: string;
+              UpdateExpression?: string;
+              ExpressionAttributeValues?: Record<string, unknown>;
+            };
+          }>;
+          if (items[0]?.Update) {
+            capturedDeliverBundleUpdates.push({
+              ConditionExpression: items[0].Update.ConditionExpression ?? '',
+              UpdateExpression: items[0].Update.UpdateExpression ?? '',
+              ExpressionAttributeValues: items[0].Update.ExpressionAttributeValues ?? {},
+            });
+          }
           const expected = items[1]?.Update?.ExpressionAttributeValues?.[':expectedNeeded'] as number;
           seenExpectedNeeded.push(expected);
           if (txCalls === 1) {
@@ -513,10 +668,26 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
       bundleId: 'bnd-101',
       volunteerName: 'Aarav',
       targetShelterId: 'sh-kashmere-gate',
+      otp: '4821',
     });
     assert.equal(deliverResult.ok, true);
     assert.equal(txCalls, 2);
     assert.deepEqual(seenExpectedNeeded, [18, 7]);
+    assert.equal(capturedDeliverBundleUpdates.length, 2);
+    assert.ok(
+      capturedDeliverBundleUpdates[0]!.ConditionExpression.includes(
+        'handoverOtp = :expectedOtp',
+      ),
+    );
+    assert.equal(
+      capturedDeliverBundleUpdates[0]!.ExpressionAttributeValues[':expectedOtp'],
+      '4821',
+    );
+    assert.ok(
+      capturedDeliverBundleUpdates[0]!.UpdateExpression.includes(
+        'handoverOtp = :nullVal, otpGeneratedAt = :nullVal',
+      ),
+    );
 
     const overCap = await dynamoStore.updateShelterDemand({
       shelterId: 'sh-kashmere-gate',
@@ -589,6 +760,69 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
       },
     };
 
+    const capturedOtpUpdates: Array<Record<string, unknown>> = [];
+    const capturedOtpEvents: Array<{ type: string; message: string }> = [];
+    const otpFakeClient = {
+      async send(command: { constructor: { name: string }; input: Record<string, unknown> }) {
+        const name = command.constructor.name;
+        const input = command.input;
+        if (name === 'GetCommand') {
+          const key = input.Key as { PK: string; SK: string };
+          if (key.PK === 'BUNDLE') {
+            return { Item: { ...bundleItem, handoverOtp: null, otpGeneratedAt: null } };
+          }
+          return { Item: { ...shelterItem } };
+        }
+        if (name === 'UpdateCommand') {
+          capturedOtpUpdates.push(input);
+          const vals = input.ExpressionAttributeValues as Record<string, unknown>;
+          return {
+            Attributes: {
+              ...bundleItem,
+              handoverOtp: vals[':otp'],
+              otpGeneratedAt: vals[':now'],
+            },
+          };
+        }
+        if (name === 'PutCommand') {
+          const item = input.Item as { type: string; message: string };
+          capturedOtpEvents.push({ type: item.type, message: item.message });
+          return {};
+        }
+        if (name === 'QueryCommand') {
+          const values = input.ExpressionAttributeValues as { ':pk': string };
+          if (values[':pk'] === 'SHELTER') {
+            return { Items: [{ ...shelterItem }] };
+          }
+          if (values[':pk'] === 'BUNDLE') {
+            return { Items: [{ ...bundleItem }] };
+          }
+          return { Items: [] };
+        }
+        throw new Error(`Unexpected command: ${name}`);
+      },
+    };
+    const otpDynamoStore = new DynamoStore(
+      'test-table',
+      otpFakeClient as unknown as DynamoDBDocumentClient,
+    );
+    const otpResult = await otpDynamoStore.generateDeliveryOtp({
+      bundleId: 'bnd-101',
+      actor: 'Kashmere Desk',
+    });
+    assert.equal(otpResult.ok, true);
+    if (otpResult.ok) {
+      assert.ok(/^\d{4}$/.test(otpResult.otp));
+      assert.equal(capturedOtpUpdates.length, 1);
+      assert.equal(
+        capturedOtpUpdates[0]!.ConditionExpression,
+        'attribute_exists(PK) AND #status = :claimed AND leaseExpiresAt > :now AND targetShelterId = :shelterId',
+      );
+      assert.equal(capturedOtpEvents.length, 1);
+      assert.equal(capturedOtpEvents[0]!.type, 'OTP_GENERATED');
+      assert.ok(!capturedOtpEvents[0]!.message.includes(otpResult.otp));
+    }
+
     const rerouteDynamoStore = new DynamoStore(
       'test-table',
       rerouteFakeClient as unknown as DynamoDBDocumentClient,
@@ -615,6 +849,11 @@ describe('BlanketRun atomic concurrency & reroute invariants', () => {
     };
     assert.deepEqual(bundleUpdate.Key, { PK: 'BUNDLE', SK: 'BUNDLE#bnd-101' });
     assert.ok(bundleUpdate.UpdateExpression.includes('targetShelterId = :shelterId'));
+    assert.ok(
+      bundleUpdate.UpdateExpression.includes(
+        'handoverOtp = :nullVal, otpGeneratedAt = :nullVal',
+      ),
+    );
     const eventPut = txItems[2]!.Put as {
       Item: { type: string; statusCode: number; message: string };
     };

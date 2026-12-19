@@ -5,6 +5,7 @@ import type { HandlerResult } from './stateHandler.js';
 interface DeliverBody {
   volunteerName?: unknown;
   targetShelterId?: unknown;
+  otp?: unknown;
 }
 
 export async function handleDeliverBundle(
@@ -28,15 +29,24 @@ export async function handleDeliverBundle(
     };
   }
 
+  const otp = typeof body.otp === 'string' ? body.otp : undefined;
+
   const result = await store.deliverBundle({
     bundleId,
     volunteerName: body.volunteerName,
     targetShelterId: body.targetShelterId,
+    otp,
   });
 
   if (!result.ok) {
     const statusCode =
-      result.code === 'NOT_FOUND' ? 404 : result.code === 'BAD_REQUEST' ? 400 : 409;
+      result.code === 'NOT_FOUND'
+        ? 404
+        : result.code === 'BAD_REQUEST'
+          ? 400
+          : result.code === 'FORBIDDEN'
+            ? 403
+            : 409;
     return {
       statusCode,
       body: {

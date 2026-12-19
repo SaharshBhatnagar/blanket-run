@@ -2,6 +2,7 @@ import { performance } from 'node:perf_hooks';
 import { handleClaimBundle } from './handlers/claimHandler.js';
 import { handleDeliverBundle } from './handlers/deliverHandler.js';
 import { handleUpdateDemand } from './handlers/demandHandler.js';
+import { handleGenerateOtp } from './handlers/otpHandler.js';
 import { handleRerouteBundle } from './handlers/rerouteHandler.js';
 import { handleResetDemo } from './handlers/resetHandler.js';
 import { handleGetState } from './handlers/stateHandler.js';
@@ -75,6 +76,13 @@ export async function routeRequest(
     if (method === 'POST' && deliverMatch?.[1]) {
       const bundleId = decodeURIComponent(deliverMatch[1]);
       const result = await handleDeliverBundle(req, store, bundleId);
+      return finalize(result.statusCode, result.body);
+    }
+
+    const otpMatch = /^\/api\/bundles\/([^/]+)\/otp$/.exec(path);
+    if (method === 'POST' && otpMatch?.[1]) {
+      const bundleId = decodeURIComponent(otpMatch[1]);
+      const result = await handleGenerateOtp(req, store, bundleId);
       return finalize(result.statusCode, result.body);
     }
 

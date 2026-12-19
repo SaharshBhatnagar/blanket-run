@@ -10,6 +10,7 @@ export type EventType =
   | 'RECLAIM'
   | 'DELIVER'
   | 'DEMAND_UPDATE'
+  | 'OTP_GENERATED'
   | 'REROUTE'
   | 'REROUTE_ABORT'
   | 'RESET';
@@ -48,6 +49,8 @@ export interface Bundle {
   leaseExpiresAt: number | null;
   deliveredAt: number | null;
   deliveredToShelterId: string | null;
+  handoverOtp: string | null;
+  otpGeneratedAt: number | null;
 }
 
 export interface DispatchEvent {
@@ -120,6 +123,7 @@ export interface DeliverInput {
   bundleId: string;
   volunteerName: string;
   targetShelterId: string;
+  otp?: string;
 }
 
 export type DeliverResult =
@@ -131,9 +135,28 @@ export type DeliverResult =
     }
   | {
       ok: false;
-      code: 'NOT_FOUND' | 'BAD_REQUEST' | 'CONFLICT';
+      code: 'NOT_FOUND' | 'BAD_REQUEST' | 'FORBIDDEN' | 'CONFLICT';
       error: string;
       rerouteSuggestions: RerouteSuggestion[];
+      state: SystemState;
+    };
+
+export interface GenerateOtpInput {
+  bundleId: string;
+  actor?: string;
+}
+
+export type GenerateOtpResult =
+  | {
+      ok: true;
+      bundle: Bundle;
+      otp: string;
+      state: SystemState;
+    }
+  | {
+      ok: false;
+      code: 'NOT_FOUND' | 'BAD_REQUEST' | 'CONFLICT';
+      error: string;
       state: SystemState;
     };
 

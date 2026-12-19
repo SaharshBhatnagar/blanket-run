@@ -103,6 +103,8 @@ export function createSeedBundles(): Bundle[] {
       leaseExpiresAt: null,
       deliveredAt: null,
       deliveredToShelterId: null,
+      handoverOtp: null,
+      otpGeneratedAt: null,
     },
     {
       id: 'bnd-102',
@@ -118,6 +120,8 @@ export function createSeedBundles(): Bundle[] {
       leaseExpiresAt: null,
       deliveredAt: null,
       deliveredToShelterId: null,
+      handoverOtp: null,
+      otpGeneratedAt: null,
     },
     {
       id: 'bnd-201',
@@ -133,6 +137,8 @@ export function createSeedBundles(): Bundle[] {
       leaseExpiresAt: null,
       deliveredAt: null,
       deliveredToShelterId: null,
+      handoverOtp: null,
+      otpGeneratedAt: null,
     },
     {
       id: 'bnd-202',
@@ -148,6 +154,8 @@ export function createSeedBundles(): Bundle[] {
       leaseExpiresAt: null,
       deliveredAt: null,
       deliveredToShelterId: null,
+      handoverOtp: null,
+      otpGeneratedAt: null,
     },
     {
       id: 'bnd-301',
@@ -163,6 +171,8 @@ export function createSeedBundles(): Bundle[] {
       leaseExpiresAt: null,
       deliveredAt: null,
       deliveredToShelterId: null,
+      handoverOtp: null,
+      otpGeneratedAt: null,
     },
     {
       id: 'bnd-302',
@@ -178,6 +188,8 @@ export function createSeedBundles(): Bundle[] {
       leaseExpiresAt: null,
       deliveredAt: null,
       deliveredToShelterId: null,
+      handoverOtp: null,
+      otpGeneratedAt: null,
     },
     {
       id: 'bnd-401',
@@ -193,6 +205,8 @@ export function createSeedBundles(): Bundle[] {
       leaseExpiresAt: null,
       deliveredAt: null,
       deliveredToShelterId: null,
+      handoverOtp: null,
+      otpGeneratedAt: null,
     },
     {
       id: 'bnd-402',
@@ -208,6 +222,8 @@ export function createSeedBundles(): Bundle[] {
       leaseExpiresAt: null,
       deliveredAt: null,
       deliveredToShelterId: null,
+      handoverOtp: null,
+      otpGeneratedAt: null,
     },
   ];
 }
