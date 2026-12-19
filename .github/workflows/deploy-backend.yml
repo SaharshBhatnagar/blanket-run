@@ -1,0 +1,127 @@
+name: Deploy Backend to AWS SAM
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - backend/**
+      - template.yaml
+      - .github/workflows/deploy-backend.yml
+      - package.json
+      - package-lock.json
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-backend-ap-south-1
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-backend:
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ap-south-1
+      STACK_NAME: blanket-run-backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck, test, and build backend
+        run: |
+          npm --workspace backend run typecheck
+          npm --workspace backend run test
+          npm run build:backend
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Setup AWS SAM CLI
+        uses: aws-actions/setup-sam@v3
+        with:
+          use-installer: true
+
+      - name: Validate SAM template
+        run: sam validate --template template.yaml
+
+      - name: Deploy backend stack
+        run: |
+          sam deploy \
+            --template-file template.yaml \
+            --stack-name "$STACK_NAME" \
+            --region "$AWS_REGION" \
+            --resolve-s3 \
+            --capabilities CAPABILITY_IAM \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset
+
+      - name: Verify API endpoint and seed empty table
+        shell: bash
+        run: |
+          set -euo pipefail
+          API_ENDPOINT="$(aws cloudformation describe-stacks \
+            --stack-name "$STACK_NAME" \
+            --region "$AWS_REGION" \
+            --query "Stacks[0].Outputs[?OutputKey=='ApiEndpoint'].OutputValue | [0]" \
+            --output text)"
+          API_ENDPOINT="${API_ENDPOINT%/}"
+          if [ -z "$API_ENDPOINT" ] || [ "$API_ENDPOINT" = "None" ]; then
+            echo "Missing ApiEndpoint output from stack $STACK_NAME"
+            exit 1
+          fi
+          printf '**BlanketRun Backend Deployed**\n\n' >> "$GITHUB_STEP_SUMMARY"
+          printf -- '- Stack: `%s`\n' "$STACK_NAME" >> "$GITHUB_STEP_SUMMARY"
+          printf -- '- Region: `%s`\n' "$AWS_REGION" >> "$GITHUB_STEP_SUMMARY"
+          printf -- '- API Endpoint: `%s`\n' "$API_ENDPOINT" >> "$GITHUB_STEP_SUMMARY"
+          HEALTH_BODY="$(mktemp)"
+          STATE_BODY="$(mktemp)"
+          RESET_BODY="$(mktemp)"
+          trap 'rm -f "$HEALTH_BODY" "$STATE_BODY" "$RESET_BODY"' EXIT
+          HEALTH_CODE="$(curl -sS --max-time 20 --retry 3 --retry-delay 2 --retry-connrefused -o "$HEALTH_BODY" -w "%{http_code}" "${API_ENDPOINT}/health")"
+          if [ "$HEALTH_CODE" != "200" ]; then
+            echo "Health check failed with HTTP $HEALTH_CODE"
+            cat "$HEALTH_BODY"
+            exit 1
+          fi
+          node -e 'const fs=require("node:fs"); const data=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); if(data.storeMode!=="dynamodb"){console.error("Unexpected storeMode:",data.storeMode);process.exit(1);}' "$HEALTH_BODY"
+          STATE_CODE="$(curl -sS --max-time 20 --retry 3 --retry-delay 2 --retry-connrefused -o "$STATE_BODY" -w "%{http_code}" "${API_ENDPOINT}/api/state")"
+          if [ "$STATE_CODE" != "200" ]; then
+            echo "State check failed with HTTP $STATE_CODE"
+            cat "$STATE_BODY"
+            exit 1
+          fi
+          BUNDLE_COUNT="$(node -e 'const fs=require("node:fs"); const data=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); console.log(Array.isArray(data.bundles)?data.bundles.length:-1);' "$STATE_BODY")"
+          if [ "$BUNDLE_COUNT" -lt 0 ]; then
+            echo "Unexpected state payload without bundles array"
+            cat "$STATE_BODY"
+            exit 1
+          fi
+          if [ "$BUNDLE_COUNT" -eq 0 ]; then
+            RESET_CODE="$(curl -sS --max-time 20 -X POST -H "Content-Type: application/json" -d '{}' -o "$RESET_BODY" -w "%{http_code}" "${API_ENDPOINT}/api/demo/reset")"
+            if [ "$RESET_CODE" != "200" ]; then
+              echo "Initial demo seed failed with HTTP $RESET_CODE"
+              cat "$RESET_BODY"
+              exit 1
+            fi
+            echo "Seeded empty DynamoDB table via /api/demo/reset"
+            printf -- '- Seeded: initial demo dataset created\n' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Existing DynamoDB data preserved ($BUNDLE_COUNT bundles)"
+            printf -- '- Seeded: skipped (%s bundles already present)\n' "$BUNDLE_COUNT" >> "$GITHUB_STEP_SUMMARY"
+          fi
