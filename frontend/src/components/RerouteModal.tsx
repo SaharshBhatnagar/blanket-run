@@ -67,9 +67,9 @@ export function RerouteModal({
                       <span>{suggestion.name}</span>
                       {idx === 0 && <span className="badge amber">Best Match</span>}
                       <span
-                        className={`badge mono ${suggestion.canFitFullBundle ? 'emerald' : 'neutral'}`}
+                        className={`badge ${suggestion.canFitFullBundle ? 'emerald' : 'frost'}`}
                       >
-                        {suggestion.canFitFullBundle ? 'Can take all' : 'Needs fewer'}
+                        {suggestion.canFitFullBundle ? 'Full Fit' : 'Covers Remaining Need'}
                       </span>
                     </div>
                     <div className="bundle-meta">
@@ -91,11 +91,11 @@ export function RerouteModal({
                     type="button"
                     className={`btn btn-sm ${idx === 0 ? 'btn-emerald' : 'btn-frost'}`}
                     onClick={() => onRerouteDeliver(suggestion.shelterId)}
-                    disabled={busy || !suggestion.canFitFullBundle}
+                    disabled={busy || suggestion.neededCount <= 0}
                     title={
-                      suggestion.canFitFullBundle
+                      suggestion.neededCount > 0
                         ? 'Deliver this pack to the selected shelter'
-                        : 'This shelter needs fewer items than the pack holds'
+                        : 'This shelter is currently full'
                     }
                   >
                     <span>{busy ? 'Routing...' : 'Reroute & Deliver'}</span>

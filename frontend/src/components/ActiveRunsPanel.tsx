@@ -1,10 +1,12 @@
 import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Truck } from 'lucide-react';
 import type { Bundle, Hub, Shelter } from '../api/client';
+import type { UserRole } from './Header';
 
 interface ActiveRunsPanelProps {
   bundles: Bundle[];
   hubs: Hub[];
   shelters: Shelter[];
+  role: UserRole;
   now: number;
   busyBundleId: string | null;
   onDeliver: (bundle: Bundle) => void;
@@ -24,6 +26,7 @@ export function ActiveRunsPanel({
   bundles,
   hubs,
   shelters,
+  role,
   now,
   busyBundleId,
   onDeliver,
@@ -73,7 +76,7 @@ export function ActiveRunsPanel({
               return (
                 <div
                   key={bundle.id}
-                  className={`run-item ${isFullShelter ? 'reroute' : isExpired || isShortShelter ? 'expired' : ''}`}
+                  className={`run-item ${isFullShelter ? 'reroute' : isExpired ? 'expired' : ''}`}
                 >
                   <div className="run-top">
                     <div>
@@ -110,31 +113,35 @@ export function ActiveRunsPanel({
                         </span>
                       )}
                       {isShortShelter && shelter && (
-                        <span className="badge amber">
-                          Only {shelter.neededCount} needed
+                        <span className="badge frost">
+                          Covers remaining {shelter.neededCount}
                         </span>
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${isFullShelter ? 'btn-crimson-outline' : 'btn-emerald'}`}
-                      onClick={() => onDeliver(bundle)}
-                      disabled={isBusy}
-                    >
-                      {isFullShelter ? (
-                        <AlertTriangle size={14} strokeWidth={1.75} />
-                      ) : (
-                        <CheckCircle2 size={14} strokeWidth={1.75} />
-                      )}
-                      <span>
-                        {isBusy
-                          ? 'Confirming...'
-                          : isFullShelter
-                            ? 'Confirm & Reroute'
-                            : 'Confirm Delivery'}
-                      </span>
-                    </button>
+                    {role === 'shelter' ? (
+                      <span className="badge neutral">Volunteer confirms drop-off</span>
+                    ) : (
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${isFullShelter ? 'btn-crimson-outline' : 'btn-emerald'}`}
+                        onClick={() => onDeliver(bundle)}
+                        disabled={isBusy}
+                      >
+                        {isFullShelter ? (
+                          <AlertTriangle size={14} strokeWidth={1.75} />
+                        ) : (
+                          <CheckCircle2 size={14} strokeWidth={1.75} />
+                        )}
+                        <span>
+                          {isBusy
+                            ? 'Confirming...'
+                            : isFullShelter
+                              ? 'Confirm & Reroute'
+                              : 'Confirm Delivery'}
+                        </span>
+                      </button>
+                    )}
                   </div>
                 </div>
               );

@@ -1,13 +1,18 @@
-import { Lock, RefreshCw, RotateCcw, Snowflake } from 'lucide-react';
+import { Lock, Moon, RefreshCw, RotateCcw, Snowflake, Sun } from 'lucide-react';
+
+export type UserRole = 'volunteer' | 'shelter';
 
 interface HeaderProps {
   cityTempC: number;
   midnightMode: boolean;
+  role: UserRole;
   syncing: boolean;
   resetting: boolean;
   onSync: () => void;
   onReset: () => void;
   onWeatherTap: () => void;
+  onToggleTheme: () => void;
+  onRoleChange: (role: UserRole) => void;
   onLockTap: () => void;
 }
 
@@ -80,11 +85,14 @@ function BlanketRunLogo() {
 export function Header({
   cityTempC,
   midnightMode,
+  role,
   syncing,
   resetting,
   onSync,
   onReset,
   onWeatherTap,
+  onToggleTheme,
+  onRoleChange,
   onLockTap,
 }: HeaderProps) {
   return (
@@ -98,6 +106,25 @@ export function Header({
       </div>
 
       <div className="header-controls">
+        <div className="role-switcher" role="group" aria-label="Active role">
+          <button
+            type="button"
+            className={`role-btn ${role === 'volunteer' ? 'active frost' : ''}`}
+            onClick={() => onRoleChange('volunteer')}
+            aria-pressed={role === 'volunteer'}
+          >
+            Volunteer
+          </button>
+          <button
+            type="button"
+            className={`role-btn ${role === 'shelter' ? 'active amber' : ''}`}
+            onClick={() => onRoleChange('shelter')}
+            aria-pressed={role === 'shelter'}
+          >
+            Shelter Desk
+          </button>
+        </div>
+
         <button
           type="button"
           className={`status-pill clickable ${midnightMode ? 'amber' : 'frost'}`}
@@ -117,6 +144,20 @@ export function Header({
         >
           <Lock size={14} strokeWidth={1.75} />
           <span>Claim Guard</span>
+        </button>
+
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={onToggleTheme}
+          aria-label={midnightMode ? 'Switch to Day Mode' : 'Switch to Night Mode'}
+        >
+          {midnightMode ? (
+            <Sun size={14} strokeWidth={1.75} />
+          ) : (
+            <Moon size={14} strokeWidth={1.75} />
+          )}
+          <span>{midnightMode ? 'Day' : 'Night'}</span>
         </button>
 
         <button

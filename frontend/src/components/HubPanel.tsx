@@ -1,20 +1,22 @@
 import { CheckCircle2, Clock, Package, Send, ShieldCheck } from 'lucide-react';
 import type { Bundle, Hub, Shelter } from '../api/client';
+import type { UserRole } from './Header';
 
 interface HubPanelProps {
   hubs: Hub[];
   bundles: Bundle[];
   shelters: Shelter[];
+  role: UserRole;
   selectedHubId: string | null;
   volunteerName: string;
   targetShelterId: string;
   busyBundleId: string | null;
   now: number;
+  onSwitchRole: (role: UserRole) => void;
   onSelectHub: (hubId: string | null) => void;
   onVolunteerNameChange: (value: string) => void;
   onTargetShelterChange: (shelterId: string) => void;
   onClaim: (bundle: Bundle) => void;
-  onDeliver: (bundle: Bundle) => void;
 }
 
 function formatLease(leaseExpiresAt: number | null, now: number): string {
@@ -39,17 +41,19 @@ export function HubPanel({
   hubs,
   bundles,
   shelters,
+  role,
   selectedHubId,
   volunteerName,
   targetShelterId,
   busyBundleId,
   now,
+  onSwitchRole,
   onSelectHub,
   onVolunteerNameChange,
   onTargetShelterChange,
   onClaim,
-  onDeliver,
 }: HubPanelProps) {
+  const isShelterRole = role === 'shelter';
   const hubMap = new Map(hubs.map((h) => [h.id, h]));
   const shelterMap = new Map(shelters.map((s) => [s.id, s]));
 
@@ -67,6 +71,19 @@ export function HubPanel({
 
   return (
     <div className="card-body">
+      {isShelterRole && (
+        <div className="role-notice amber">
+          <span>Viewing as Shelter Desk.</span>
+          <button
+            type="button"
+            className="btn btn-xs btn-frost"
+            onClick={() => onSwitchRole('volunteer')}
+          >
+            Switch to Volunteer
+          </button>
+        </div>
+      )}
+
       <div className="form-bar">
         <div className="field">
           <label htmlFor="volunteer-name-input">Volunteer Name</label>
@@ -77,6 +94,7 @@ export function HubPanel({
             value={volunteerName}
             onChange={(e) => onVolunteerNameChange(e.target.value)}
             placeholder="Aarav (Volunteer)"
+            disabled={isShelterRole}
           />
         </div>
         <div className="field">
@@ -86,6 +104,7 @@ export function HubPanel({
             className="select"
             value={targetShelterId}
             onChange={(e) => onTargetShelterChange(e.target.value)}
+            disabled={isShelterRole}
             title={
               shelterMap.get(targetShelterId)
                 ? `${shelterMap.get(targetShelterId)!.name} (${shelterMap.get(targetShelterId)!.neededCount} needed, ${shelterMap.get(targetShelterId)!.nightTempC}°C)`
@@ -219,7 +238,7 @@ export function HubPanel({
                     type="button"
                     className="btn btn-sm btn-frost"
                     onClick={() => onClaim(bundle)}
-                    disabled={isBusy || !targetShelterId}
+                    disabled={isBusy || !targetShelterId || isShelterRole}
                   >
                     <ShieldCheck size={14} strokeWidth={1.75} />
                     <span>{isBusy ? 'Claiming...' : 'Claim Pack'}</span>
@@ -231,7 +250,7 @@ export function HubPanel({
                     type="button"
                     className="btn btn-sm btn-amber-outline"
                     onClick={() => onClaim(bundle)}
-                    disabled={isBusy || !targetShelterId}
+                    disabled={isBusy || !targetShelterId || isShelterRole}
                   >
                     <Send size={14} strokeWidth={1.75} />
                     <span>{isBusy ? 'Reclaiming...' : 'Reclaim Pack'}</span>
@@ -239,15 +258,9 @@ export function HubPanel({
                 )}
 
                 {bundle.status === 'CLAIMED' && !isExpired && (
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${needsReroute ? 'btn-crimson-outline' : 'btn-emerald'}`}
-                    onClick={() => onDeliver(bundle)}
-                    disabled={isBusy}
-                  >
-                    <CheckCircle2 size={14} strokeWidth={1.75} />
-                    <span>{isBusy ? 'Confirming...' : 'Confirm Delivery'}</span>
-                  </button>
+                  <span className="muted-status-note">
+                    On the way. Confirm in Active Deliveries.
+                  </span>
                 )}
               </div>
             </div>

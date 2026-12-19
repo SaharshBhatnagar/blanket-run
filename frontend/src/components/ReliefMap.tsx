@@ -342,8 +342,6 @@ export function ReliefMap({
       const pathD = `M ${from.x} ${from.y} Q ${control.x.toFixed(1)} ${control.y.toFixed(1)} ${to.x} ${to.y}`;
 
       const needsReroute = targetShelter.neededCount === 0;
-      const isShort =
-        !needsReroute && group.some((b) => targetShelter.neededCount < b.quantity);
       const activeTimers = group
         .filter((b) => b.leaseExpiresAt !== null && b.leaseExpiresAt > now)
         .sort((a, b) => (a.leaseExpiresAt ?? 0) - (b.leaseExpiresAt ?? 0));
@@ -405,7 +403,7 @@ export function ReliefMap({
 
       const color = needsReroute
         ? '#F43F5E'
-        : allExpired || isShort
+        : allExpired
           ? '#F59E0B'
           : '#0284C7';
 

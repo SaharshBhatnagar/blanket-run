@@ -1,11 +1,14 @@
 import { AlertTriangle, CheckCircle2, Minus, Plus, ThermometerSnowflake } from 'lucide-react';
 import type { Bundle, Shelter } from '../api/client';
+import type { UserRole } from './Header';
 
 interface ShelterPanelProps {
   shelters: Shelter[];
   bundles: Bundle[];
+  role: UserRole;
   selectedShelterId: string | null;
   busyShelterId: string | null;
+  onSwitchRole: (role: UserRole) => void;
   onUpdateDemand: (shelterId: string, nextNeeded: number) => void;
 }
 
@@ -21,10 +24,13 @@ function urgencyScore(shelter: Shelter): number {
 export function ShelterPanel({
   shelters,
   bundles,
+  role,
   selectedShelterId,
   busyShelterId,
+  onSwitchRole,
   onUpdateDemand,
 }: ShelterPanelProps) {
+  const isVolunteerRole = role === 'volunteer';
   const sortedShelters = [...shelters].sort((a, b) => {
     const scoreDiff = urgencyScore(b) - urgencyScore(a);
     if (scoreDiff !== 0) {
@@ -38,6 +44,19 @@ export function ShelterPanel({
 
   return (
     <div className="card-body">
+      {isVolunteerRole && (
+        <div className="role-notice frost">
+          <span>Viewing as Volunteer.</span>
+          <button
+            type="button"
+            className="btn btn-xs btn-amber-outline"
+            onClick={() => onSwitchRole('shelter')}
+          >
+            Switch to Shelter Desk
+          </button>
+        </div>
+      )}
+
       <div className="shelter-list">
         {sortedShelters.map((shelter) => {
           const score = urgencyScore(shelter);
@@ -112,42 +131,44 @@ export function ShelterPanel({
                 )}
               </div>
 
-              <div className="shelter-controls">
-                <button
-                  type="button"
-                  className="btn btn-xs"
-                  onClick={() =>
-                    onUpdateDemand(shelter.id, Math.max(0, shelter.neededCount - 10))
-                  }
-                  disabled={isBusy || shelter.neededCount === 0}
-                >
-                  <Minus size={12} strokeWidth={1.75} />
-                  <span>10</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-xs"
-                  onClick={() =>
-                    onUpdateDemand(
-                      shelter.id,
-                      Math.min(shelter.totalCapacity, shelter.neededCount + 10),
-                    )
-                  }
-                  disabled={isBusy || shelter.neededCount >= shelter.totalCapacity}
-                >
-                  <Plus size={12} strokeWidth={1.75} />
-                  <span>10</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-xs btn-crimson-outline"
-                  onClick={() => onUpdateDemand(shelter.id, 0)}
-                  disabled={isBusy || shelter.neededCount === 0}
-                >
-                  <AlertTriangle size={12} strokeWidth={1.75} />
-                  <span>Mark Full (No Need)</span>
-                </button>
-              </div>
+              {!isVolunteerRole && (
+                <div className="shelter-controls">
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    onClick={() =>
+                      onUpdateDemand(shelter.id, Math.max(0, shelter.neededCount - 10))
+                    }
+                    disabled={isBusy || shelter.neededCount === 0}
+                  >
+                    <Minus size={12} strokeWidth={1.75} />
+                    <span>10</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    onClick={() =>
+                      onUpdateDemand(
+                        shelter.id,
+                        Math.min(shelter.totalCapacity, shelter.neededCount + 10),
+                      )
+                    }
+                    disabled={isBusy || shelter.neededCount >= shelter.totalCapacity}
+                  >
+                    <Plus size={12} strokeWidth={1.75} />
+                    <span>10</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-crimson-outline"
+                    onClick={() => onUpdateDemand(shelter.id, 0)}
+                    disabled={isBusy || shelter.neededCount === 0}
+                  >
+                    <AlertTriangle size={12} strokeWidth={1.75} />
+                    <span>Mark Full (No Need)</span>
+                  </button>
+                </div>
+              )}
             </div>
           );
         })}

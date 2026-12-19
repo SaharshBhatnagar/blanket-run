@@ -21,7 +21,7 @@ import {
 } from './api/client';
 import { ActiveRunsPanel } from './components/ActiveRunsPanel';
 import { ActivityFeed } from './components/ActivityFeed';
-import { Header } from './components/Header';
+import { Header, type UserRole } from './components/Header';
 import { HubPanel } from './components/HubPanel';
 import { ReliefMap } from './components/ReliefMap';
 import { RerouteModal } from './components/RerouteModal';
@@ -95,6 +95,7 @@ export function App() {
   const [toast, setToast] = useState<ToastNotice | null>(null);
 
   const [activeTab, setActiveTab] = useState<'hubs' | 'shelters'>('hubs');
+  const [role, setRole] = useState<UserRole>('volunteer');
   const [selectedHubId, setSelectedHubId] = useState<string | null>(null);
   const [selectedShelterId, setSelectedShelterId] = useState<string | null>(null);
   const [volunteerName, setVolunteerName] = useState('Aarav (Volunteer)');
@@ -105,7 +106,7 @@ export function App() {
   const [rerouteModal, setRerouteModal] = useState<RerouteState | null>(null);
   const [rerouting, setRerouting] = useState(false);
 
-  const [midnightMode, setMidnightMode] = useState(false);
+  const [midnightMode, setMidnightMode] = useState(true);
   const [snowLevel, setSnowLevel] = useState<SnowLevel>(0);
   const [windMode, setWindMode] = useState<WindMode>('normal');
   const [lanternActive, setLanternActive] = useState(false);
@@ -207,13 +208,22 @@ export function App() {
     void loadState(true);
   }, [loadState]);
 
+  const handleToggleMidnight = () => {
+    setMidnightMode((enabled) => !enabled);
+  };
+
+  const handleRoleChange = (nextRole: UserRole) => {
+    setRole(nextRole);
+    setActiveTab(nextRole === 'shelter' ? 'shelters' : 'hubs');
+  };
+
   const handleWeatherTap = () => {
     const ts = Date.now();
     const prev = weatherTapRef.current;
     const count = ts - prev.lastTs < 2400 ? prev.count + 1 : 1;
     if (count >= 5) {
       weatherTapRef.current = { count: 0, lastTs: 0 };
-      setMidnightMode((enabled) => !enabled);
+      handleToggleMidnight();
     } else {
       weatherTapRef.current = { count, lastTs: ts };
     }
@@ -468,11 +478,14 @@ export function App() {
         <Header
           cityTempC={state?.cityTempC ?? 5}
           midnightMode={midnightMode}
+          role={role}
           syncing={syncing}
           resetting={resetting}
           onSync={() => void loadState(false)}
           onReset={() => void handleReset()}
           onWeatherTap={handleWeatherTap}
+          onToggleTheme={handleToggleMidnight}
+          onRoleChange={handleRoleChange}
           onLockTap={handleLockTap}
         />
 
@@ -564,6 +577,7 @@ export function App() {
                   bundles={state.bundles}
                   hubs={state.hubs}
                   shelters={state.shelters}
+                  role={role}
                   now={now}
                   busyBundleId={busyBundleId}
                   onDeliver={(bundle) => void handleDeliver(bundle)}
@@ -599,23 +613,26 @@ export function App() {
                     hubs={state.hubs}
                     bundles={state.bundles}
                     shelters={state.shelters}
+                    role={role}
                     selectedHubId={selectedHubId}
                     volunteerName={volunteerName}
                     targetShelterId={targetShelterId}
                     busyBundleId={busyBundleId}
                     now={now}
+                    onSwitchRole={handleRoleChange}
                     onSelectHub={setSelectedHubId}
                     onVolunteerNameChange={setVolunteerName}
                     onTargetShelterChange={setTargetShelterId}
                     onClaim={(bundle) => void handleClaim(bundle)}
-                    onDeliver={(bundle) => void handleDeliver(bundle)}
                   />
                 ) : (
                   <ShelterPanel
                     shelters={state.shelters}
                     bundles={state.bundles}
+                    role={role}
                     selectedShelterId={selectedShelterId}
                     busyShelterId={busyShelterId}
+                    onSwitchRole={handleRoleChange}
                     onUpdateDemand={(shelterId, nextNeeded) =>
                       void handleUpdateDemand(shelterId, nextNeeded)
                     }
