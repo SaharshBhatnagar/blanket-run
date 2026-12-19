@@ -1,9 +1,11 @@
-import { ScrollText } from 'lucide-react';
+import { ScrollText, X } from 'lucide-react';
 import type { Bundle, DispatchEvent, EventType } from '../api/client';
 
 interface ActivityFeedProps {
+  open: boolean;
   events: DispatchEvent[];
   bundles: Bundle[];
+  onClose: () => void;
 }
 
 function formatTime(ts: number): string {
@@ -22,7 +24,7 @@ function eventBadgeTone(type: EventType, statusCode: number): string {
   if (type === 'DELIVER' || type === 'CLAIM') {
     return 'emerald';
   }
-  if (type === 'RECLAIM' || type === 'DEMAND_UPDATE') {
+  if (type === 'RECLAIM' || type === 'DEMAND_UPDATE' || type === 'OTP_GENERATED') {
     return 'amber';
   }
   return 'frost';
@@ -36,8 +38,12 @@ function eventLabel(type: EventType): string {
       return 'DELIVERED';
     case 'CONFLICT':
       return 'BLOCKED';
+    case 'REROUTE':
+      return 'REROUTED';
     case 'REROUTE_ABORT':
       return 'REROUTE';
+    case 'OTP_GENERATED':
+      return 'CODE ISSUED';
     case 'RECLAIM':
       return 'RECLAIMED';
     case 'DEMAND_UPDATE':
@@ -61,51 +67,71 @@ function sanitizeEventMessage(raw: string, bundleTitleMap: Map<string, string>):
     .trim();
 }
 
-export function ActivityFeed({ events, bundles }: ActivityFeedProps) {
+export function ActivityFeed({ open, events, bundles, onClose }: ActivityFeedProps) {
+  if (!open) {
+    return null;
+  }
+
   const bundleTitleMap = new Map(bundles.map((b) => [b.id, b.title]));
 
   return (
-    <section className="card">
-      <div className="card-header">
-        <div className="card-title-group">
-          <ScrollText size={18} strokeWidth={1.75} color="var(--frost-strong)" />
+    <div
+      className="drawer-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="activity-drawer-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <div className="drawer-panel activity-drawer-panel">
+        <div className="drawer-header">
           <div>
-            <h2 className="card-title">Live Activity</h2>
-            <p className="card-subtitle">
-              Recent pickups, blocked duplicates, demand updates, and deliveries
+            <h2
+              id="activity-drawer-title"
+              className="modal-title"
+              style={{ color: 'var(--ink-primary)' }}
+            >
+              <ScrollText size={18} strokeWidth={1.75} color="var(--frost-strong)" />
+              <span>Live Activity</span>
+            </h2>
+            <p className="card-subtitle" style={{ marginTop: 4 }}>
+              Recent pickups, codes, reroutes, blocked duplicates, and deliveries
             </p>
           </div>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close activity drawer">
+            <X size={16} strokeWidth={1.75} />
+          </button>
         </div>
-        <span className="badge neutral mono">
-          {events.length} {events.length === 1 ? 'update' : 'updates'}
-        </span>
-      </div>
 
-      {events.length === 0 ? (
-        <div className="card-body">
-          <div className="empty-state">
-            <span>No activity recorded yet.</span>
-          </div>
+        <div className="activity-drawer-body">
+          {events.length === 0 ? (
+            <div className="empty-state" style={{ margin: 16 }}>
+              <span>No activity recorded yet.</span>
+            </div>
+          ) : (
+            <div className="ledger-list">
+              {events.map((event) => {
+                const tone = eventBadgeTone(event.type, event.statusCode);
+                return (
+                  <div key={event.id} className="activity-item">
+                    <div className="activity-item-top">
+                      <span className={`badge ${tone}`}>{eventLabel(event.type)}</span>
+                      <span className="ledger-time mono">{formatTime(event.timestamp)}</span>
+                    </div>
+                    <div className="ledger-msg">
+                      {sanitizeEventMessage(event.message, bundleTitleMap)}
+                    </div>
+                    <div className="activity-actor">{event.actor}</div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
-      ) : (
-        <div className="ledger-list">
-          {events.map((event) => {
-            const tone = eventBadgeTone(event.type, event.statusCode);
-            return (
-              <div key={event.id} className="ledger-row">
-                <span className="ledger-time mono">{formatTime(event.timestamp)}</span>
-                <span className={`badge ${tone}`}>{eventLabel(event.type)}</span>
-                <span className="ledger-msg">
-                  {sanitizeEventMessage(event.message, bundleTitleMap)}
-                </span>
-                <span className="ledger-actor" title={event.actor}>
-                  {event.actor}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </section>
+      </div>
+    </div>
   );
 }

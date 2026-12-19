@@ -10,6 +10,8 @@ export type EventType =
   | 'RECLAIM'
   | 'DELIVER'
   | 'DEMAND_UPDATE'
+  | 'OTP_GENERATED'
+  | 'REROUTE'
   | 'REROUTE_ABORT'
   | 'RESET';
 
@@ -47,6 +49,8 @@ export interface Bundle {
   leaseExpiresAt: number | null;
   deliveredAt: number | null;
   deliveredToShelterId: string | null;
+  handoverOtp: string | null;
+  otpGeneratedAt: number | null;
 }
 
 export interface DispatchEvent {
@@ -130,6 +134,29 @@ export interface DeliverSuccessBody {
 export interface DeliverErrorBody {
   error: string;
   rerouteSuggestions?: RerouteSuggestion[];
+  state?: SystemState;
+}
+
+export interface RerouteSuccessBody {
+  bundle: Bundle;
+  shelter: Shelter;
+  state: SystemState;
+}
+
+export interface RerouteErrorBody {
+  error: string;
+  rerouteSuggestions?: RerouteSuggestion[];
+  state?: SystemState;
+}
+
+export interface GenerateOtpSuccessBody {
+  bundle: Bundle;
+  otp: string;
+  state: SystemState;
+}
+
+export interface GenerateOtpErrorBody {
+  error: string;
   state?: SystemState;
 }
 
@@ -239,11 +266,40 @@ export async function deliverBundle(params: {
   bundleId: string;
   volunteerName: string;
   targetShelterId: string;
+  otp?: string;
 }): Promise<ApiEnvelope<DeliverSuccessBody & DeliverErrorBody>> {
   const path = `/api/bundles/${encodeURIComponent(params.bundleId)}/deliver`;
-  return requestJson<DeliverSuccessBody & DeliverErrorBody>('POST', path, {
+  const payload: { volunteerName: string; targetShelterId: string; otp?: string } = {
     volunteerName: params.volunteerName,
     targetShelterId: params.targetShelterId,
+  };
+  if (params.otp !== undefined) {
+    payload.otp = params.otp;
+  }
+  return requestJson<DeliverSuccessBody & DeliverErrorBody>('POST', path, payload);
+}
+
+export async function rerouteBundle(params: {
+  bundleId: string;
+  volunteerName: string;
+  targetShelterId: string;
+  expectedVersion: number;
+}): Promise<ApiEnvelope<RerouteSuccessBody & RerouteErrorBody>> {
+  const path = `/api/bundles/${encodeURIComponent(params.bundleId)}/reroute`;
+  return requestJson<RerouteSuccessBody & RerouteErrorBody>('POST', path, {
+    volunteerName: params.volunteerName,
+    targetShelterId: params.targetShelterId,
+    expectedVersion: params.expectedVersion,
+  });
+}
+
+export async function generateDeliveryOtp(params: {
+  bundleId: string;
+  actor?: string;
+}): Promise<ApiEnvelope<GenerateOtpSuccessBody & GenerateOtpErrorBody>> {
+  const path = `/api/bundles/${encodeURIComponent(params.bundleId)}/otp`;
+  return requestJson<GenerateOtpSuccessBody & GenerateOtpErrorBody>('POST', path, {
+    actor: params.actor ?? 'Shelter Desk',
   });
 }
 

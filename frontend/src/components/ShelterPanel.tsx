@@ -1,15 +1,15 @@
-import { AlertTriangle, CheckCircle2, Minus, Plus, ThermometerSnowflake } from 'lucide-react';
+import { AlertTriangle, KeyRound, Minus, Plus, RefreshCw, ThermometerSnowflake } from 'lucide-react';
 import type { Bundle, Shelter } from '../api/client';
-import type { UserRole } from './Header';
 
 interface ShelterPanelProps {
   shelters: Shelter[];
   bundles: Bundle[];
-  role: UserRole;
+  now: number;
   selectedShelterId: string | null;
   busyShelterId: string | null;
-  onSwitchRole: (role: UserRole) => void;
+  busyOtpBundleId: string | null;
   onUpdateDemand: (shelterId: string, nextNeeded: number) => void;
+  onGenerateOtp: (bundle: Bundle) => void;
 }
 
 function urgencyScore(shelter: Shelter): number {
@@ -24,13 +24,13 @@ function urgencyScore(shelter: Shelter): number {
 export function ShelterPanel({
   shelters,
   bundles,
-  role,
+  now,
   selectedShelterId,
   busyShelterId,
-  onSwitchRole,
+  busyOtpBundleId,
   onUpdateDemand,
+  onGenerateOtp,
 }: ShelterPanelProps) {
-  const isVolunteerRole = role === 'volunteer';
   const sortedShelters = [...shelters].sort((a, b) => {
     const scoreDiff = urgencyScore(b) - urgencyScore(a);
     if (scoreDiff !== 0) {
@@ -43,26 +43,11 @@ export function ShelterPanel({
   });
 
   return (
-    <div className="card-body">
-      {isVolunteerRole && (
-        <div className="role-notice frost">
-          <span>Viewing as Volunteer.</span>
-          <button
-            type="button"
-            className="btn btn-xs btn-amber-outline"
-            onClick={() => onSwitchRole('shelter')}
-          >
-            Switch to Shelter Desk
-          </button>
-        </div>
-      )}
-
+    <div className="card-body console-body">
       <div className="shelter-list">
         {sortedShelters.map((shelter) => {
-          const score = urgencyScore(shelter);
           const isFull = shelter.neededCount === 0;
           const isCritical = !isFull && (shelter.nightTempC <= 4 || shelter.neededCount >= 30);
-          const isUrgent = !isFull && !isCritical;
           const isBusy = busyShelterId === shelter.id;
           const incomingBundles = bundles.filter(
             (b) => b.status === 'CLAIMED' && b.targetShelterId === shelter.id,
@@ -80,39 +65,28 @@ export function ShelterPanel({
           return (
             <div
               key={shelter.id}
-              className={`shelter-card ${isFull ? 'full' : isCritical ? 'critical' : isUrgent ? 'urgent' : ''} ${selectedShelterId === shelter.id ? 'selected' : ''}`}
+              className={`clean-row-card ${isFull ? 'is-full' : ''} ${selectedShelterId === shelter.id ? 'is-selected' : ''}`}
             >
               <div className="shelter-head">
-                <div>
+                <div style={{ minWidth: 0 }}>
                   <h3 className="shelter-name">{shelter.name}</h3>
                   <div className="shelter-sub">
-                    {shelter.area} · Desk: <strong>{shelter.contactPerson}</strong>
+                    {shelter.area} · {shelter.contactPerson}
                   </div>
                 </div>
-                <div className="bundle-badges">
-                  <span
-                    className={`badge mono ${shelter.nightTempC <= 4 ? 'crimson' : 'frost'}`}
-                  >
-                    <ThermometerSnowflake size={11} strokeWidth={1.75} />
-                    {shelter.nightTempC}°C
-                  </span>
-                  {isFull ? (
-                    <span className="badge emerald">
-                      <CheckCircle2 size={11} strokeWidth={1.75} />
-                      FULL
-                    </span>
-                  ) : (
-                    <span className={`badge mono ${isCritical ? 'crimson' : 'amber'}`}>
-                      Priority {score}
-                    </span>
-                  )}
-                </div>
+                <span className={`badge mono ${shelter.nightTempC <= 4 ? 'crimson' : 'neutral'}`}>
+                  <ThermometerSnowflake size={11} strokeWidth={1.75} />
+                  {shelter.nightTempC}°C
+                </span>
               </div>
 
               <div className="demand-bar-track">
                 <div
                   className="demand-bar-fill"
-                  style={{ width: `${isFull ? 100 : Math.max(6, fillRatio)}%`, background: barColor }}
+                  style={{
+                    width: `${isFull ? 100 : Math.max(6, fillRatio)}%`,
+                    background: barColor,
+                  }}
                 />
               </div>
 
@@ -123,50 +97,107 @@ export function ShelterPanel({
                     {shelter.neededCount} / {shelter.totalCapacity}
                   </strong>
                 </span>
-                {incomingBundles.length > 0 && (
-                  <span className={`badge ${isFull ? 'crimson' : 'frost'}`}>
-                    {isFull && <AlertTriangle size={11} strokeWidth={1.75} />}
-                    {incomingBundles.length} pack{incomingBundles.length === 1 ? '' : 's'} on the way
-                  </span>
-                )}
+                {isFull && <span className="badge emerald">Full</span>}
               </div>
 
-              {!isVolunteerRole && (
-                <div className="shelter-controls">
-                  <button
-                    type="button"
-                    className="btn btn-xs"
-                    onClick={() =>
-                      onUpdateDemand(shelter.id, Math.max(0, shelter.neededCount - 10))
-                    }
-                    disabled={isBusy || shelter.neededCount === 0}
-                  >
-                    <Minus size={12} strokeWidth={1.75} />
-                    <span>10</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-xs"
-                    onClick={() =>
-                      onUpdateDemand(
-                        shelter.id,
-                        Math.min(shelter.totalCapacity, shelter.neededCount + 10),
-                      )
-                    }
-                    disabled={isBusy || shelter.neededCount >= shelter.totalCapacity}
-                  >
-                    <Plus size={12} strokeWidth={1.75} />
-                    <span>10</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-crimson-outline"
-                    onClick={() => onUpdateDemand(shelter.id, 0)}
-                    disabled={isBusy || shelter.neededCount === 0}
-                  >
-                    <AlertTriangle size={12} strokeWidth={1.75} />
-                    <span>Mark Full (No Need)</span>
-                  </button>
+              <div className="shelter-controls">
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  onClick={() =>
+                    onUpdateDemand(shelter.id, Math.max(0, shelter.neededCount - 10))
+                  }
+                  disabled={isBusy || shelter.neededCount === 0}
+                >
+                  <Minus size={12} strokeWidth={1.75} />
+                  <span>10</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  onClick={() =>
+                    onUpdateDemand(
+                      shelter.id,
+                      Math.min(shelter.totalCapacity, shelter.neededCount + 10),
+                    )
+                  }
+                  disabled={isBusy || shelter.neededCount >= shelter.totalCapacity}
+                >
+                  <Plus size={12} strokeWidth={1.75} />
+                  <span>10</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-crimson-outline"
+                  onClick={() => onUpdateDemand(shelter.id, 0)}
+                  disabled={isBusy || shelter.neededCount === 0}
+                >
+                  <AlertTriangle size={12} strokeWidth={1.75} />
+                  <span>Mark Full</span>
+                </button>
+              </div>
+
+              {incomingBundles.length > 0 && (
+                <div className="incoming-section">
+                  <div className="incoming-label">
+                    Incoming ({incomingBundles.length})
+                  </div>
+                  <div className="incoming-list">
+                    {incomingBundles.map((bundle) => {
+                      const isExpired =
+                        bundle.leaseExpiresAt !== null && bundle.leaseExpiresAt <= now;
+                      const isOtpBusy = busyOtpBundleId === bundle.id;
+
+                      return (
+                        <div key={bundle.id} className="incoming-item">
+                          <div style={{ minWidth: 0 }}>
+                            <div className="incoming-title">{bundle.title}</div>
+                            <div className="subtle-caption">
+                              {bundle.claimedBy ?? 'Volunteer'} · {bundle.quantity}{' '}
+                              {bundle.itemType}
+                            </div>
+                          </div>
+
+                          <div className="incoming-action">
+                            {isFull ? (
+                              <span className="badge crimson">Reroute needed</span>
+                            ) : isExpired ? (
+                              <span className="badge neutral">Expired</span>
+                            ) : bundle.handoverOtp ? (
+                              <>
+                                <span className="otp-readout mono">
+                                  OTP: {bundle.handoverOtp}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="btn btn-xs"
+                                  onClick={() => onGenerateOtp(bundle)}
+                                  disabled={isOtpBusy}
+                                >
+                                  <RefreshCw
+                                    size={11}
+                                    strokeWidth={1.75}
+                                    className={isOtpBusy ? 'spin' : undefined}
+                                  />
+                                  <span>New Code</span>
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-amber-outline"
+                                onClick={() => onGenerateOtp(bundle)}
+                                disabled={isOtpBusy}
+                              >
+                                <KeyRound size={12} strokeWidth={1.75} />
+                                <span>{isOtpBusy ? 'Issuing...' : 'Generate OTP'}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>

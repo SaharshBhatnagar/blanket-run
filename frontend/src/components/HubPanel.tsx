@@ -1,32 +1,20 @@
-import { CheckCircle2, Clock, Package, Send, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
+import { ChevronDown, ChevronUp, Package, Send, ShieldCheck } from 'lucide-react';
 import type { Bundle, Hub, Shelter } from '../api/client';
-import type { UserRole } from './Header';
 
 interface HubPanelProps {
   hubs: Hub[];
   bundles: Bundle[];
   shelters: Shelter[];
-  role: UserRole;
   selectedHubId: string | null;
   volunteerName: string;
   targetShelterId: string;
   busyBundleId: string | null;
   now: number;
-  onSwitchRole: (role: UserRole) => void;
   onSelectHub: (hubId: string | null) => void;
   onVolunteerNameChange: (value: string) => void;
   onTargetShelterChange: (shelterId: string) => void;
   onClaim: (bundle: Bundle) => void;
-}
-
-function formatLease(leaseExpiresAt: number | null, now: number): string {
-  if (!leaseExpiresAt) {
-    return '00:00';
-  }
-  const sec = Math.max(0, Math.floor((leaseExpiresAt - now) / 1000));
-  const min = Math.floor(sec / 60);
-  const rem = sec % 60;
-  return `${String(min).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
 }
 
 function compactShelterName(name: string): string {
@@ -41,19 +29,18 @@ export function HubPanel({
   hubs,
   bundles,
   shelters,
-  role,
   selectedHubId,
   volunteerName,
   targetShelterId,
   busyBundleId,
   now,
-  onSwitchRole,
   onSelectHub,
   onVolunteerNameChange,
   onTargetShelterChange,
   onClaim,
 }: HubPanelProps) {
-  const isShelterRole = role === 'shelter';
+  const [showDelivered, setShowDelivered] = useState(false);
+
   const hubMap = new Map(hubs.map((h) => [h.id, h]));
   const shelterMap = new Map(shelters.map((s) => [s.id, s]));
 
@@ -61,32 +48,31 @@ export function HubPanel({
     ? bundles.filter((b) => b.hubId === selectedHubId)
     : bundles;
 
-  const sortedBundles = [...filteredBundles].sort((a, b) => {
-    const rank = { OPEN: 0, CLAIMED: 1, DELIVERED: 2 };
-    if (rank[a.status] !== rank[b.status]) {
-      return rank[a.status] - rank[b.status];
-    }
-    return a.id.localeCompare(b.id);
-  });
+  const readyOrExpired = filteredBundles
+    .filter((b) => {
+      if (b.status === 'OPEN') {
+        return true;
+      }
+      return (
+        b.status === 'CLAIMED' &&
+        b.leaseExpiresAt !== null &&
+        b.leaseExpiresAt <= now
+      );
+    })
+    .sort((a, b) => {
+      if (a.status !== b.status) {
+        return a.status === 'OPEN' ? -1 : 1;
+      }
+      return a.id.localeCompare(b.id);
+    });
+
+  const deliveredBundles = filteredBundles.filter((b) => b.status === 'DELIVERED');
 
   return (
-    <div className="card-body">
-      {isShelterRole && (
-        <div className="role-notice amber">
-          <span>Viewing as Shelter Desk.</span>
-          <button
-            type="button"
-            className="btn btn-xs btn-frost"
-            onClick={() => onSwitchRole('volunteer')}
-          >
-            Switch to Volunteer
-          </button>
-        </div>
-      )}
-
+    <div className="card-body console-body">
       <div className="form-bar">
         <div className="field">
-          <label htmlFor="volunteer-name-input">Volunteer Name</label>
+          <label htmlFor="volunteer-name-input">Volunteer</label>
           <input
             id="volunteer-name-input"
             className="input"
@@ -94,17 +80,15 @@ export function HubPanel({
             value={volunteerName}
             onChange={(e) => onVolunteerNameChange(e.target.value)}
             placeholder="Aarav (Volunteer)"
-            disabled={isShelterRole}
           />
         </div>
         <div className="field">
-          <label htmlFor="target-shelter-select">Target Shelter</label>
+          <label htmlFor="target-shelter-select">Drop-off Shelter</label>
           <select
             id="target-shelter-select"
             className="select"
             value={targetShelterId}
             onChange={(e) => onTargetShelterChange(e.target.value)}
-            disabled={isShelterRole}
             title={
               shelterMap.get(targetShelterId)
                 ? `${shelterMap.get(targetShelterId)!.name} (${shelterMap.get(targetShelterId)!.neededCount} needed, ${shelterMap.get(targetShelterId)!.nightTempC}°C)`
@@ -126,7 +110,7 @@ export function HubPanel({
           className={`filter-chip ${selectedHubId === null ? 'active' : ''}`}
           onClick={() => onSelectHub(null)}
         >
-          All Hubs ({bundles.length})
+          All Hubs
         </button>
         {hubs.map((hub) => {
           const openCount = bundles.filter(
@@ -146,126 +130,115 @@ export function HubPanel({
       </div>
 
       <div className="bundle-list">
-        {sortedBundles.map((bundle) => {
-          const hub = hubMap.get(bundle.hubId);
-          const targetShelter = bundle.targetShelterId
-            ? shelterMap.get(bundle.targetShelterId)
-            : undefined;
-          const deliveredShelter = bundle.deliveredToShelterId
-            ? shelterMap.get(bundle.deliveredToShelterId)
-            : undefined;
-          const isExpired =
-            bundle.status === 'CLAIMED' &&
-            bundle.leaseExpiresAt !== null &&
-            bundle.leaseExpiresAt <= now;
-          const needsReroute =
-            bundle.status === 'CLAIMED' &&
-            targetShelter !== undefined &&
-            targetShelter.neededCount === 0;
-          const isBusy = busyBundleId === bundle.id;
+        {readyOrExpired.length === 0 ? (
+          <div className="empty-state">
+            <Package size={18} strokeWidth={1.75} />
+            <strong>No packs waiting at this hub</strong>
+            <span>Check On the Way for active drops or pick another hub.</span>
+          </div>
+        ) : (
+          readyOrExpired.map((bundle) => {
+            const hub = hubMap.get(bundle.hubId);
+            const isExpired = bundle.status === 'CLAIMED';
+            const isBusy = busyBundleId === bundle.id;
 
-          const cardState =
-            bundle.status === 'OPEN'
-              ? 'open'
-              : bundle.status === 'DELIVERED'
-                ? 'delivered'
-                : needsReroute
-                  ? 'reroute'
-                  : 'claimed';
-
-          return (
-            <div key={bundle.id} className={`bundle-card ${cardState}`}>
-              <div className="bundle-head">
-                <div>
-                  <h3 className="bundle-title">{bundle.title}</h3>
-                  <div className="bundle-meta">
-                    <span>{hub?.name ?? bundle.hubId}</span>
-                    <span className="mono">
-                      {bundle.quantity} {bundle.itemType}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="bundle-badges">
-                  {bundle.status === 'OPEN' && (
-                    <span className="badge frost">
-                      <Package size={11} strokeWidth={1.75} />
-                      READY
-                    </span>
-                  )}
-                  {bundle.status === 'CLAIMED' && (
-                    <span className={`badge ${needsReroute || isExpired ? 'crimson' : 'amber'}`}>
-                      <Clock size={11} strokeWidth={1.75} />
-                      {needsReroute ? 'REROUTE' : isExpired ? 'EXPIRED' : 'ON THE WAY'}
-                    </span>
-                  )}
-                  {bundle.status === 'DELIVERED' && (
-                    <span className="badge emerald">
-                      <CheckCircle2 size={11} strokeWidth={1.75} />
-                      DELIVERED
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <div className="bundle-actions">
-                <div className="bundle-meta" style={{ marginTop: 0 }}>
-                  {bundle.status === 'OPEN' && (
-                    <span>
-                      Lead: <strong>{hub?.volunteerLead ?? 'Coordinator'}</strong>
-                    </span>
-                  )}
-                  {bundle.status === 'CLAIMED' && (
-                    <span>
-                      Picked up by <strong>{bundle.claimedBy}</strong> for{' '}
-                      <strong>{targetShelter?.name ?? bundle.targetShelterId}</strong> (
+            return (
+              <div
+                key={bundle.id}
+                className={`clean-row-card ${isExpired ? 'is-expired' : ''}`}
+              >
+                <div className="bundle-head">
+                  <div style={{ minWidth: 0 }}>
+                    <h3 className="bundle-title">{bundle.title}</h3>
+                    <div className="bundle-meta">
+                      <span>{hub?.name ?? bundle.hubId}</span>
+                      <span className="meta-sep">·</span>
                       <span className="mono">
-                        {isExpired ? 'expired' : formatLease(bundle.leaseExpiresAt, now)}
+                        {bundle.quantity} {bundle.itemType}
                       </span>
-                      )
-                    </span>
-                  )}
-                  {bundle.status === 'DELIVERED' && (
-                    <span>
-                      Delivered to{' '}
-                      <strong>{deliveredShelter?.name ?? bundle.deliveredToShelterId}</strong>
-                    </span>
+                    </div>
+                  </div>
+
+                  {isExpired && (
+                    <span className="badge crimson">Expired</span>
                   )}
                 </div>
 
-                {bundle.status === 'OPEN' && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-frost"
-                    onClick={() => onClaim(bundle)}
-                    disabled={isBusy || !targetShelterId || isShelterRole}
-                  >
-                    <ShieldCheck size={14} strokeWidth={1.75} />
-                    <span>{isBusy ? 'Claiming...' : 'Claim Pack'}</span>
-                  </button>
-                )}
-
-                {bundle.status === 'CLAIMED' && isExpired && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-amber-outline"
-                    onClick={() => onClaim(bundle)}
-                    disabled={isBusy || !targetShelterId || isShelterRole}
-                  >
-                    <Send size={14} strokeWidth={1.75} />
-                    <span>{isBusy ? 'Reclaiming...' : 'Reclaim Pack'}</span>
-                  </button>
-                )}
-
-                {bundle.status === 'CLAIMED' && !isExpired && (
-                  <span className="muted-status-note">
-                    On the way. Confirm in Active Deliveries.
+                <div className="bundle-actions">
+                  <span className="subtle-caption">
+                    {isExpired
+                      ? `Previous hold by ${bundle.claimedBy ?? 'volunteer'} expired`
+                      : `Lead: ${hub?.volunteerLead ?? 'Coordinator'}`}
                   </span>
-                )}
+
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${isExpired ? 'btn-amber-outline' : 'btn-frost'}`}
+                    onClick={() => onClaim(bundle)}
+                    disabled={isBusy || !targetShelterId}
+                  >
+                    {isExpired ? (
+                      <Send size={13} strokeWidth={1.75} />
+                    ) : (
+                      <ShieldCheck size={13} strokeWidth={1.75} />
+                    )}
+                    <span>
+                      {isBusy
+                        ? isExpired
+                          ? 'Reclaiming...'
+                          : 'Claiming...'
+                        : isExpired
+                          ? 'Reclaim Pack'
+                          : 'Claim Pack'}
+                    </span>
+                  </button>
+                </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })
+        )}
+
+        {deliveredBundles.length > 0 && (
+          <div className="collapsible-section">
+            <button
+              type="button"
+              className="collapsible-toggle"
+              onClick={() => setShowDelivered((prev) => !prev)}
+              aria-expanded={showDelivered}
+            >
+              <span>
+                {showDelivered ? 'Hide' : 'Show'} delivered ({deliveredBundles.length})
+              </span>
+              {showDelivered ? (
+                <ChevronUp size={14} strokeWidth={1.75} />
+              ) : (
+                <ChevronDown size={14} strokeWidth={1.75} />
+              )}
+            </button>
+
+            {showDelivered && (
+              <div className="delivered-list">
+                {deliveredBundles.map((bundle) => {
+                  const deliveredShelter = bundle.deliveredToShelterId
+                    ? shelterMap.get(bundle.deliveredToShelterId)
+                    : undefined;
+                  return (
+                    <div key={bundle.id} className="delivered-row">
+                      <div style={{ minWidth: 0 }}>
+                        <div className="delivered-title">{bundle.title}</div>
+                        <div className="subtle-caption">
+                          {bundle.quantity} {bundle.itemType} to{' '}
+                          {deliveredShelter?.name ?? bundle.deliveredToShelterId}
+                        </div>
+                      </div>
+                      <span className="badge emerald">Delivered</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

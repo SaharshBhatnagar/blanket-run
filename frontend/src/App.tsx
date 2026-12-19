@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   Building2,
   CheckCircle2,
-  Flame,
   Package,
   Truck,
   X,
@@ -16,6 +15,8 @@ import {
   claimBundle,
   deliverBundle,
   fetchState,
+  generateDeliveryOtp,
+  rerouteBundle,
   resetDemo,
   updateShelterDemand,
 } from './api/client';
@@ -94,8 +95,8 @@ export function App() {
   const [resetting, setResetting] = useState(false);
   const [toast, setToast] = useState<ToastNotice | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'hubs' | 'shelters'>('hubs');
   const [role, setRole] = useState<UserRole>('volunteer');
+  const [volunteerTab, setVolunteerTab] = useState<'pickup' | 'active'>('pickup');
   const [selectedHubId, setSelectedHubId] = useState<string | null>(null);
   const [selectedShelterId, setSelectedShelterId] = useState<string | null>(null);
   const [volunteerName, setVolunteerName] = useState('Aarav (Volunteer)');
@@ -103,6 +104,7 @@ export function App() {
 
   const [busyBundleId, setBusyBundleId] = useState<string | null>(null);
   const [busyShelterId, setBusyShelterId] = useState<string | null>(null);
+  const [busyOtpBundleId, setBusyOtpBundleId] = useState<string | null>(null);
   const [rerouteModal, setRerouteModal] = useState<RerouteState | null>(null);
   const [rerouting, setRerouting] = useState(false);
 
@@ -111,6 +113,7 @@ export function App() {
   const [windMode, setWindMode] = useState<WindMode>('normal');
   const [lanternActive, setLanternActive] = useState(false);
   const [raceDrawerOpen, setRaceDrawerOpen] = useState(false);
+  const [activityDrawerOpen, setActivityDrawerOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
   const weatherTapRef = useRef<{ count: number; lastTs: number }>({ count: 0, lastTs: 0 });
@@ -214,7 +217,6 @@ export function App() {
 
   const handleRoleChange = (nextRole: UserRole) => {
     setRole(nextRole);
-    setActiveTab(nextRole === 'shelter' ? 'shelters' : 'hubs');
   };
 
   const handleWeatherTap = () => {
@@ -264,6 +266,7 @@ export function App() {
         applyState(res.data.state);
         setSelectedHubId(null);
         setSelectedShelterId(null);
+        setVolunteerTab('pickup');
         showToast('success', 'Demo reset: 4 hubs, 8 ready packs, and 4 shelters restored.');
       } else {
         showToast('error', 'Could not reset demo data. Please try again.');
@@ -279,7 +282,7 @@ export function App() {
     const actor = volunteerName.trim() || 'Aarav (Volunteer)';
     const shelter = targetShelterId || state?.shelters[0]?.id || '';
     if (!shelter) {
-      showToast('error', 'Select a target shelter before claiming a pack.');
+      showToast('error', 'Select a drop-off shelter before claiming a pack.');
       return;
     }
     setBusyBundleId(bundle.id);
@@ -303,7 +306,7 @@ export function App() {
       } else {
         showToast(
           'error',
-          `Could not claim ${bundle.title}: another volunteer already reserved it.`,
+          res.data.error ?? `Could not claim ${bundle.title}: another volunteer already reserved it.`,
         );
       }
     } catch {
@@ -313,11 +316,33 @@ export function App() {
     }
   };
 
-  const handleDeliver = async (bundle: Bundle) => {
+  const handleGenerateOtp = async (bundle: Bundle) => {
+    setBusyOtpBundleId(bundle.id);
+    try {
+      const res = await generateDeliveryOtp({
+        bundleId: bundle.id,
+        actor: 'Shelter Desk',
+      });
+      if (res.data.state) {
+        applyState(res.data.state);
+      }
+      if (res.ok) {
+        showToast('success', `Handover code ready for ${bundle.title}.`);
+      } else {
+        showToast('error', res.data.error ?? `Could not generate handover code for ${bundle.title}.`);
+      }
+    } catch {
+      showToast('error', `Network issue generating handover code for ${bundle.title}.`);
+    } finally {
+      setBusyOtpBundleId(null);
+    }
+  };
+
+  const handleDeliver = async (bundle: Bundle, otp?: string): Promise<boolean> => {
     const shelterId = bundle.targetShelterId ?? targetShelterId;
     const actor = bundle.claimedBy ?? (volunteerName.trim() || 'Aarav (Volunteer)');
     if (!shelterId) {
-      return;
+      return false;
     }
     setBusyBundleId(bundle.id);
     try {
@@ -325,6 +350,7 @@ export function App() {
         bundleId: bundle.id,
         volunteerName: actor,
         targetShelterId: shelterId,
+        otp,
       });
       if (res.data.state) {
         applyState(res.data.state);
@@ -334,27 +360,34 @@ export function App() {
           'success',
           `Delivered ${bundle.title} (${bundle.quantity} ${bundle.itemType}) to ${res.data.shelter.name}.`,
         );
-      } else if (res.status === 409) {
+        return true;
+      }
+      if (res.status === 409) {
+        const suggestions = res.data.rerouteSuggestions ?? [];
         const cleanErr = (
           res.data.error ?? 'This shelter no longer needs items. Choose another shelter below.'
         ).replace(/^Transaction aborted:\s*/i, '');
-        setRerouteModal({
-          bundle,
-          errorMessage: cleanErr,
-          suggestions: res.data.rerouteSuggestions ?? [],
-        });
-        showToast('error', `${bundle.title} needs a reroute: shelter is now full.`);
-      } else {
-        showToast('error', `Could not confirm delivery for ${bundle.title}.`);
+        if (suggestions.length > 0) {
+          setRerouteModal({
+            bundle,
+            errorMessage: cleanErr,
+            suggestions,
+          });
+        }
+        showToast('error', cleanErr);
+        return false;
       }
+      showToast('error', res.data.error ?? `Could not confirm delivery for ${bundle.title}.`);
+      return false;
     } catch {
       showToast('error', `Network issue confirming delivery for ${bundle.title}.`);
+      return false;
     } finally {
       setBusyBundleId(null);
     }
   };
 
-  const handleRerouteDeliver = async (alternateShelterId: string) => {
+  const handleReroute = async (alternateShelterId: string) => {
     if (!rerouteModal) {
       return;
     }
@@ -362,10 +395,11 @@ export function App() {
     const actor = bundle.claimedBy ?? (volunteerName.trim() || 'Aarav (Volunteer)');
     setRerouting(true);
     try {
-      const res = await deliverBundle({
+      const res = await rerouteBundle({
         bundleId: bundle.id,
         volunteerName: actor,
         targetShelterId: alternateShelterId,
+        expectedVersion: bundle.version,
       });
       if (res.data.state) {
         applyState(res.data.state);
@@ -374,7 +408,7 @@ export function App() {
         setRerouteModal(null);
         showToast(
           'success',
-          `Rerouted and delivered ${bundle.title} to ${res.data.shelter.name}.`,
+          `Rerouted ${bundle.title} to ${res.data.shelter.name}. Get a new 4-digit handover code on arrival.`,
         );
       } else {
         const cleanErr = (res.data.error ?? 'Please choose another nearby shelter.').replace(
@@ -382,10 +416,11 @@ export function App() {
           '',
         );
         setRerouteModal({
-          bundle,
+          bundle: res.data.state?.bundles.find((b) => b.id === bundle.id) ?? bundle,
           errorMessage: cleanErr,
-          suggestions: res.data.rerouteSuggestions ?? [],
+          suggestions: res.data.rerouteSuggestions ?? rerouteModal.suggestions,
         });
+        showToast('error', cleanErr);
       }
     } catch {
       showToast('error', `Network issue rerouting ${bundle.title}.`);
@@ -400,7 +435,7 @@ export function App() {
       const res = await updateShelterDemand({
         shelterId,
         neededCount: nextNeeded,
-        actor: volunteerName.trim() || 'Field Coordinator',
+        actor: 'Shelter Desk',
       });
       if (res.data.state) {
         applyState(res.data.state);
@@ -421,7 +456,7 @@ export function App() {
           );
         }
       } else {
-        showToast('error', 'Could not update shelter need. Please try again.');
+        showToast('error', res.data.error ?? 'Could not update shelter need. Please try again.');
       }
     } catch {
       showToast('error', 'Network issue updating shelter need.');
@@ -433,16 +468,24 @@ export function App() {
   const handleSelectHubFromMap = (hubId: string) => {
     setSelectedHubId(hubId);
     setSelectedShelterId(null);
-    setActiveTab('hubs');
+    setRole('volunteer');
+    setVolunteerTab('pickup');
   };
 
   const handleSelectShelterFromMap = (shelterId: string) => {
     setSelectedShelterId(shelterId);
-    setTargetShelterId(shelterId);
-    setActiveTab('shelters');
+    if (role === 'volunteer') {
+      setTargetShelterId(shelterId);
+    }
   };
 
   const metrics = state?.metrics;
+  const openCount = metrics?.totalOpenBundles ?? 0;
+  const claimedCount = metrics?.totalClaimedBundles ?? 0;
+  const deliveredBundles = metrics?.totalDeliveredBundles ?? 0;
+  const unitsDelivered = metrics?.totalUnitsDelivered ?? 0;
+  const unitsNeeded = metrics?.totalUnitsNeeded ?? 0;
+  const conflictCount = metrics?.conflictCount ?? 0;
 
   return (
     <div className="app-shell">
@@ -477,6 +520,7 @@ export function App() {
       <main className="page-container">
         <Header
           cityTempC={state?.cityTempC ?? 5}
+          eventCount={state?.events.length ?? 0}
           midnightMode={midnightMode}
           role={role}
           syncing={syncing}
@@ -486,66 +530,38 @@ export function App() {
           onWeatherTap={handleWeatherTap}
           onToggleTheme={handleToggleMidnight}
           onRoleChange={handleRoleChange}
+          onOpenActivity={() => setActivityDrawerOpen(true)}
           onLockTap={handleLockTap}
         />
 
-        <section className="kpi-grid" aria-label="Dispatch metrics">
-          <div className="kpi-card frost">
-            <div className="kpi-top">
-              <span className="kpi-label">Ready for Pickup</span>
-              <span className="kpi-icon-wrap frost">
-                <Package size={15} strokeWidth={1.75} />
+        <div className="summary-strip" aria-label="Dispatch summary">
+          <div className="summary-items">
+            <span>
+              <strong className="mono">{openCount}</strong> ready
+            </span>
+            <span className="summary-dot">·</span>
+            <span>
+              <strong className="mono">{claimedCount}</strong> on the way
+            </span>
+            <span className="summary-dot">·</span>
+            <span>
+              <strong className="mono">{unitsDelivered}</strong> delivered (
+              <span className="mono">
+                {deliveredBundles} {deliveredBundles === 1 ? 'pack' : 'packs'}
               </span>
-            </div>
-            <div className="kpi-value-row">
-              <span className="kpi-value mono">{metrics?.totalOpenBundles ?? 0}</span>
-              <span className="kpi-meta">Packs waiting</span>
-            </div>
+              )
+            </span>
+            <span className="summary-dot">·</span>
+            <span>
+              <strong className="mono">{unitsNeeded}</strong> still needed
+            </span>
           </div>
-
-          <div className="kpi-card amber">
-            <div className="kpi-top">
-              <span className="kpi-label">On the Way</span>
-              <span className="kpi-icon-wrap amber">
-                <Truck size={15} strokeWidth={1.75} />
-              </span>
-            </div>
-            <div className="kpi-value-row">
-              <span className="kpi-value mono">{metrics?.totalClaimedBundles ?? 0}</span>
-              <span className="kpi-meta">Active deliveries</span>
-            </div>
-          </div>
-
-          <div className="kpi-card emerald">
-            <div className="kpi-top">
-              <span className="kpi-label">Items Delivered</span>
-              <span className="kpi-icon-wrap emerald">
-                <CheckCircle2 size={15} strokeWidth={1.75} />
-              </span>
-            </div>
-            <div className="kpi-value-row">
-              <span className="kpi-value mono">{metrics?.totalUnitsDelivered ?? 0}</span>
-              <span className="kpi-meta mono">
-                {metrics?.totalDeliveredBundles ?? 0} packs delivered
-              </span>
-            </div>
-          </div>
-
-          <div className="kpi-card crimson">
-            <div className="kpi-top">
-              <span className="kpi-label">Still Needed</span>
-              <span className="kpi-icon-wrap crimson">
-                <Flame size={15} strokeWidth={1.75} />
-              </span>
-            </div>
-            <div className="kpi-value-row">
-              <span className="kpi-value mono">{metrics?.totalUnitsNeeded ?? 0}</span>
-              <span className="kpi-meta mono">
-                {metrics?.conflictCount ?? 0} duplicate claims blocked
-              </span>
-            </div>
-          </div>
-        </section>
+          {conflictCount > 0 && (
+            <span className="summary-muted">
+              <strong className="mono">{conflictCount}</strong> duplicates blocked
+            </span>
+          )}
+        </div>
 
         {loading && !state ? (
           <section className="card">
@@ -557,92 +573,102 @@ export function App() {
             </div>
           </section>
         ) : state ? (
-          <>
-            <div className="workspace-grid">
-              <div className="col-stack">
-                <ReliefMap
-                  hubs={state.hubs}
-                  shelters={state.shelters}
-                  bundles={state.bundles}
-                  now={now}
-                  snowLevel={snowLevel}
-                  lanternSpotlightActive={lanternActive}
-                  selectedHubId={selectedHubId}
-                  selectedShelterId={selectedShelterId}
-                  onSnowBoost={handleSnowBoost}
-                  onSelectHub={handleSelectHubFromMap}
-                  onSelectShelter={handleSelectShelterFromMap}
-                />
-                <ActiveRunsPanel
-                  bundles={state.bundles}
-                  hubs={state.hubs}
-                  shelters={state.shelters}
-                  role={role}
-                  now={now}
-                  busyBundleId={busyBundleId}
-                  onDeliver={(bundle) => void handleDeliver(bundle)}
-                />
-              </div>
+          <div className="workspace-grid">
+            <ReliefMap
+              hubs={state.hubs}
+              shelters={state.shelters}
+              bundles={state.bundles}
+              now={now}
+              snowLevel={snowLevel}
+              lanternSpotlightActive={lanternActive}
+              selectedHubId={selectedHubId}
+              selectedShelterId={selectedShelterId}
+              onSnowBoost={handleSnowBoost}
+              onSelectHub={handleSelectHubFromMap}
+              onSelectShelter={handleSelectShelterFromMap}
+            />
 
-              <section className="card dispatch-console-card">
-                <div className="tab-bar" role="tablist" aria-label="Dispatch console tabs">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === 'hubs'}
-                    className={`tab-btn ${activeTab === 'hubs' ? 'active' : ''}`}
-                    onClick={() => setActiveTab('hubs')}
-                  >
-                    <Package size={15} strokeWidth={1.75} />
-                    <span>Pickup Hubs</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === 'shelters'}
-                    className={`tab-btn ${activeTab === 'shelters' ? 'active amber' : ''}`}
-                    onClick={() => setActiveTab('shelters')}
-                  >
-                    <Building2 size={15} strokeWidth={1.75} />
-                    <span>Shelters & Need</span>
-                  </button>
-                </div>
+            <section className="card dispatch-console-card">
+              {role === 'volunteer' ? (
+                <>
+                  <div className="tab-bar" role="tablist" aria-label="Volunteer views">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={volunteerTab === 'pickup'}
+                      className={`tab-btn ${volunteerTab === 'pickup' ? 'active' : ''}`}
+                      onClick={() => setVolunteerTab('pickup')}
+                    >
+                      <Package size={14} strokeWidth={1.75} />
+                      <span>Pick Up ({openCount})</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={volunteerTab === 'active'}
+                      className={`tab-btn ${volunteerTab === 'active' ? 'active' : ''}`}
+                      onClick={() => setVolunteerTab('active')}
+                    >
+                      <Truck size={14} strokeWidth={1.75} />
+                      <span>On the Way ({claimedCount})</span>
+                    </button>
+                  </div>
 
-                {activeTab === 'hubs' ? (
-                  <HubPanel
-                    hubs={state.hubs}
-                    bundles={state.bundles}
-                    shelters={state.shelters}
-                    role={role}
-                    selectedHubId={selectedHubId}
-                    volunteerName={volunteerName}
-                    targetShelterId={targetShelterId}
-                    busyBundleId={busyBundleId}
-                    now={now}
-                    onSwitchRole={handleRoleChange}
-                    onSelectHub={setSelectedHubId}
-                    onVolunteerNameChange={setVolunteerName}
-                    onTargetShelterChange={setTargetShelterId}
-                    onClaim={(bundle) => void handleClaim(bundle)}
-                  />
-                ) : (
+                  {volunteerTab === 'pickup' ? (
+                    <HubPanel
+                      hubs={state.hubs}
+                      bundles={state.bundles}
+                      shelters={state.shelters}
+                      selectedHubId={selectedHubId}
+                      volunteerName={volunteerName}
+                      targetShelterId={targetShelterId}
+                      busyBundleId={busyBundleId}
+                      now={now}
+                      onSelectHub={setSelectedHubId}
+                      onVolunteerNameChange={setVolunteerName}
+                      onTargetShelterChange={setTargetShelterId}
+                      onClaim={(bundle) => void handleClaim(bundle)}
+                    />
+                  ) : (
+                    <ActiveRunsPanel
+                      bundles={state.bundles}
+                      hubs={state.hubs}
+                      shelters={state.shelters}
+                      now={now}
+                      busyBundleId={busyBundleId}
+                      onDeliver={handleDeliver}
+                    />
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="card-header">
+                    <div className="card-title-group">
+                      <Building2 size={16} strokeWidth={1.75} color="var(--amber-strong)" />
+                      <div>
+                        <h2 className="card-title">Shelters & Handover Codes</h2>
+                        <p className="card-subtitle">
+                          Update live need and issue 4-digit OTPs for incoming volunteers
+                        </p>
+                      </div>
+                    </div>
+                  </div>
                   <ShelterPanel
                     shelters={state.shelters}
                     bundles={state.bundles}
-                    role={role}
+                    now={now}
                     selectedShelterId={selectedShelterId}
                     busyShelterId={busyShelterId}
-                    onSwitchRole={handleRoleChange}
+                    busyOtpBundleId={busyOtpBundleId}
                     onUpdateDemand={(shelterId, nextNeeded) =>
                       void handleUpdateDemand(shelterId, nextNeeded)
                     }
+                    onGenerateOtp={(bundle) => void handleGenerateOtp(bundle)}
                   />
-                )}
-              </section>
-            </div>
-
-            <ActivityFeed events={state.events} bundles={state.bundles} />
-          </>
+                </>
+              )}
+            </section>
+          </div>
         ) : null}
       </main>
 
@@ -659,10 +685,17 @@ export function App() {
           errorMessage={rerouteModal.errorMessage}
           suggestions={rerouteModal.suggestions}
           busy={rerouting}
-          onRerouteDeliver={(shelterId) => void handleRerouteDeliver(shelterId)}
+          onReroute={(shelterId) => void handleReroute(shelterId)}
           onClose={() => setRerouteModal(null)}
         />
       )}
+
+      <ActivityFeed
+        open={activityDrawerOpen}
+        events={state?.events ?? []}
+        bundles={state?.bundles ?? []}
+        onClose={() => setActivityDrawerOpen(false)}
+      />
 
       <RaceSimulatorDrawer
         open={raceDrawerOpen}

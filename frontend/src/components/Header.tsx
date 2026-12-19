@@ -1,9 +1,10 @@
-import { Lock, Moon, RefreshCw, RotateCcw, Snowflake, Sun } from 'lucide-react';
+import { History, Lock, Moon, RefreshCw, RotateCcw, Snowflake, Sun } from 'lucide-react';
 
 export type UserRole = 'volunteer' | 'shelter';
 
 interface HeaderProps {
   cityTempC: number;
+  eventCount: number;
   midnightMode: boolean;
   role: UserRole;
   syncing: boolean;
@@ -13,14 +14,15 @@ interface HeaderProps {
   onWeatherTap: () => void;
   onToggleTheme: () => void;
   onRoleChange: (role: UserRole) => void;
+  onOpenActivity: () => void;
   onLockTap: () => void;
 }
 
 function BlanketRunLogo() {
   return (
     <svg
-      width="42"
-      height="42"
+      width="34"
+      height="34"
       viewBox="0 0 48 48"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
@@ -84,6 +86,7 @@ function BlanketRunLogo() {
 
 export function Header({
   cityTempC,
+  eventCount,
   midnightMode,
   role,
   syncing,
@@ -93,91 +96,103 @@ export function Header({
   onWeatherTap,
   onToggleTheme,
   onRoleChange,
+  onOpenActivity,
   onLockTap,
 }: HeaderProps) {
   return (
     <header className="top-header">
       <div className="brand-group">
         <BlanketRunLogo />
-        <div>
-          <h1 className="brand-title">BlanketRun</h1>
-          <p className="brand-subtitle">Delhi-NCR Winter Relief Dispatch</p>
-        </div>
+        <h1 className="brand-title">BlanketRun</h1>
+      </div>
+
+      <div className="role-switcher" role="group" aria-label="Active role">
+        <button
+          type="button"
+          className={`role-btn ${role === 'volunteer' ? 'active frost' : ''}`}
+          onClick={() => onRoleChange('volunteer')}
+          aria-pressed={role === 'volunteer'}
+        >
+          Volunteer
+        </button>
+        <button
+          type="button"
+          className={`role-btn ${role === 'shelter' ? 'active amber' : ''}`}
+          onClick={() => onRoleChange('shelter')}
+          aria-pressed={role === 'shelter'}
+        >
+          Shelter Desk
+        </button>
       </div>
 
       <div className="header-controls">
-        <div className="role-switcher" role="group" aria-label="Active role">
-          <button
-            type="button"
-            className={`role-btn ${role === 'volunteer' ? 'active frost' : ''}`}
-            onClick={() => onRoleChange('volunteer')}
-            aria-pressed={role === 'volunteer'}
-          >
-            Volunteer
-          </button>
-          <button
-            type="button"
-            className={`role-btn ${role === 'shelter' ? 'active amber' : ''}`}
-            onClick={() => onRoleChange('shelter')}
-            aria-pressed={role === 'shelter'}
-          >
-            Shelter Desk
-          </button>
-        </div>
-
         <button
           type="button"
-          className={`status-pill clickable ${midnightMode ? 'amber' : 'frost'}`}
+          className="header-chip clickable"
           onClick={onWeatherTap}
           title="Delhi NCR temperature"
         >
           <Snowflake size={14} strokeWidth={1.75} />
           <span className="mono">{cityTempC}°C</span>
-          <span>Cold Wave · Delhi NCR</span>
         </button>
 
         <button
           type="button"
-          className="status-pill clickable emerald"
+          className="header-chip clickable"
           onClick={onLockTap}
           title="Duplicate claim protection"
         >
-          <Lock size={14} strokeWidth={1.75} />
+          <Lock size={13} strokeWidth={1.75} />
           <span>Claim Guard</span>
         </button>
 
         <button
           type="button"
-          className="btn btn-sm"
+          className="header-chip clickable"
+          onClick={onOpenActivity}
+          title="Open Live Activity"
+        >
+          <History size={14} strokeWidth={1.75} />
+          <span>Activity</span>
+          {eventCount > 0 && <span className="header-count mono">{eventCount}</span>}
+        </button>
+
+        <div className="header-divider" aria-hidden="true" />
+
+        <button
+          type="button"
+          className="icon-btn"
           onClick={onToggleTheme}
           aria-label={midnightMode ? 'Switch to Day Mode' : 'Switch to Night Mode'}
+          title={midnightMode ? 'Switch to Day Mode' : 'Switch to Night Mode'}
         >
           {midnightMode ? (
-            <Sun size={14} strokeWidth={1.75} />
+            <Sun size={15} strokeWidth={1.75} />
           ) : (
-            <Moon size={14} strokeWidth={1.75} />
+            <Moon size={15} strokeWidth={1.75} />
           )}
-          <span>{midnightMode ? 'Day' : 'Night'}</span>
         </button>
 
         <button
           type="button"
-          className="btn btn-sm"
+          className="icon-btn"
           onClick={onSync}
           disabled={syncing || resetting}
+          aria-label="Sync dispatch state"
+          title="Sync"
         >
-          <RefreshCw size={14} strokeWidth={1.75} className={syncing ? 'spin' : undefined} />
-          <span>Sync</span>
+          <RefreshCw size={15} strokeWidth={1.75} className={syncing ? 'spin' : undefined} />
         </button>
 
         <button
           type="button"
-          className="btn btn-sm btn-amber-outline"
+          className="icon-btn"
           onClick={onReset}
           disabled={resetting || syncing}
+          aria-label="Reset demo data"
+          title="Reset Demo"
         >
-          <RotateCcw size={14} strokeWidth={1.75} className={resetting ? 'spin' : undefined} />
-          <span>Reset Demo</span>
+          <RotateCcw size={15} strokeWidth={1.75} className={resetting ? 'spin' : undefined} />
         </button>
       </div>
     </header>

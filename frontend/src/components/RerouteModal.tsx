@@ -6,7 +6,7 @@ interface RerouteModalProps {
   errorMessage: string;
   suggestions: RerouteSuggestion[];
   busy: boolean;
-  onRerouteDeliver: (shelterId: string) => void;
+  onReroute: (shelterId: string) => void;
   onClose: () => void;
 }
 
@@ -19,7 +19,7 @@ export function RerouteModal({
   errorMessage,
   suggestions,
   busy,
-  onRerouteDeliver,
+  onReroute,
   onClose,
 }: RerouteModalProps) {
   return (
@@ -90,15 +90,15 @@ export function RerouteModal({
                   <button
                     type="button"
                     className={`btn btn-sm ${idx === 0 ? 'btn-emerald' : 'btn-frost'}`}
-                    onClick={() => onRerouteDeliver(suggestion.shelterId)}
+                    onClick={() => onReroute(suggestion.shelterId)}
                     disabled={busy || suggestion.neededCount <= 0}
                     title={
                       suggestion.neededCount > 0
-                        ? 'Deliver this pack to the selected shelter'
+                        ? 'Reroute this pack to the selected shelter'
                         : 'This shelter is currently full'
                     }
                   >
-                    <span>{busy ? 'Routing...' : 'Reroute & Deliver'}</span>
+                    <span>{busy ? 'Rerouting...' : 'Reroute Here'}</span>
                     <ArrowRight size={14} strokeWidth={1.75} />
                   </button>
                 </div>

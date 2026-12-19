@@ -43,8 +43,8 @@
   --crimson-soft: rgba(244, 63, 94, 0.11);
   --crimson-border: rgba(225, 29, 72, 0.62);
 
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.06), 0 12px 28px -12px rgba(30, 58, 95, 0.24);
-  --shadow-lift: 0 4px 10px rgba(15, 23, 42, 0.09), 0 20px 38px -14px rgba(30, 58, 95, 0.3);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 22px -14px rgba(30, 58, 95, 0.18);
+  --shadow-lift: 0 4px 10px rgba(15, 23, 42, 0.07), 0 14px 28px -14px rgba(30, 58, 95, 0.22);
   --shadow-modal: 0 24px 60px -12px rgba(15, 23, 42, 0.34);
 
   --radius-card: 14px;
@@ -140,8 +140,8 @@
   --crimson-soft: rgba(244, 63, 94, 0.17);
   --crimson-border: rgba(251, 113, 133, 0.78);
 
-  --shadow-card: 0 2px 4px rgba(0, 0, 0, 0.28), 0 14px 32px -12px rgba(2, 6, 23, 0.65);
-  --shadow-lift: 0 8px 20px rgba(0, 0, 0, 0.36), 0 20px 44px -14px rgba(56, 189, 248, 0.16);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.22), 0 10px 26px -14px rgba(2, 6, 23, 0.52);
+  --shadow-lift: 0 6px 16px rgba(0, 0, 0, 0.3), 0 16px 34px -14px rgba(56, 189, 248, 0.12);
   --shadow-modal: 0 28px 70px -12px rgba(0, 0, 0, 0.72);
 
   --map-bg: #0b1526;
